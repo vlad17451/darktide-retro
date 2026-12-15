@@ -1,0 +1,42 @@
+{
+  "terrain": {
+    "sizes": [
+      19668,
+      14640
+    ],
+    "shaders": [
+      "e26e02a174fb3a7dcd75b5058ff7c6723eabd2e8f04b72f109edc019a86e0d1c",
+      "3ad80e669d08f291b795240db08c98bbb751c4506ebb9bfdf8178d4b030ea78e"
+    ]
+  },
+  "walker": {
+    "sizes": [
+      27352,
+      31024
+    ],
+    "shaders": [
+      "c412ebcd8fff00f21c90f62669cc2235fc3463e72d66e2e681669f5337e5a346",
+      "da392325bb2f807f2f1e1a4ec4c5354029dcff0f5c73631a6f50c0c1a4b2bcb7"
+    ]
+  },
+  "skin": {
+    "sizes": [
+      23136,
+      27028
+    ],
+    "shaders": [
+      "21164de5e65b50026cce7a3df540353054d70924e18f5f965b635e60803819d4",
+      "dccbaa974239153d4e573f9dbf7293dd959df4c69a3043c6740ef013269a7bce"
+    ]
+  },
+  "wrap": {
+    "sizes": [
+      31392,
+      30132
+    ],
+    "shaders": [
+      "9b792f453e92e4395f76522b252b888302002d7f26b91431b8388fcfd1b3b1e0",
+      "7427867114fc621a816ab2cd7baccf16e22ab5eac53c7780b54d3dc1ee8937eb"
+    ]
+  }
+}
