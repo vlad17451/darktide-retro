@@ -1,9 +1,17 @@
 # Darktide Retro
 
-Darktide Retro adds flat facets to selected surfaces and pixel shading to
-particle sprites in Darktide build **27237733**. The default **Particles**
-preset leaves the scene and HUD at the game's resolution. **Foundry** and
-**PaletteDither** are installed and initially off.
+**[v1.1.0-rc11](https://github.com/vlad17451/darktide-retro/releases/tag/v1.1.0-rc11)**
+is a preview. The package and shaders have passed offline checks. In-game
+testing on build 27321032 and online play are still pending.
+
+Darktide Retro adds flat facets, optional nearest-neighbor color textures
+and pixel shading with screen-door transparency for visual effects.
+The standard installer recognizes Steam builds **27321032** and
+**27237733**. The separate PrivateTide installer still targets **27237733**.
+The default **Particles**
+preset keeps the scene and HUD at the game's resolution and maps every
+screen pixel to the bundled palette with **PaletteDither**. **Foundry** is
+installed and initially off.
 
 Use **one** installer per game copy. Close the game first. Back up any other
 ReShade installation and remove it before installing this one. This mod
@@ -12,31 +20,33 @@ not include the game, the mod loader or Darktide Mod Framework (DMF).
 
 ## Install with decktide
 
-Use a decktide version with local ZIP support. The game needs Darktide Mod
-Loader and DMF. Keep existing entries in `~/.config/decktide/mods.toml`
-and add the following entry with the absolute path to the release asset.
+The game needs Darktide Mod Loader and DMF. In
+`~/.config/decktide/mods.toml`, replace any existing Retro entry with the
+one below or add it once. Leave other mods intact. Pin the tag to select
+this preview. Omitting it selects the latest stable release.
 
 ```toml
 [[mod]]
 folder = "retro"
-local = "/absolute/path/to/retro.zip"
+github = "vlad17451/darktide-retro"
+asset = "retro.zip"
+tag = "v1.1.0-rc11"
 ```
 
-For a GitHub release, replace the `local` field with `github = "OWNER/darktide-retro"`
-and `asset = "retro.zip"`, using the repository owner. Run `decktide sync`.
+Close Darktide and run `decktide sync`.
 Check `decktide list` for `[x] retro`. To change the state, open `decktide mods`,
 select `retro`, press **Space**, then **Enter**. Restart the game after each
 change. On Proton add `WINEDLLOVERRIDES="dxgi=n,b" %command%` to the game's
 launch options. Preserve any other overrides you use.
 
 The ZIP contains `mods/retro`, `binaries/dxgi.dll`, `binaries/ReShade.ini`
-and `binaries/Retro`. The DMF mod registers its name and has no gameplay
-hooks. Both native add-ons check `mods/mod_load_order.txt` at startup.
+and `binaries/Retro`. The DMF mod has no gameplay hooks; it only adds the
+**Retro** page to Mod Options (see Settings below). Both native add-ons check `mods/mod_load_order.txt` at startup.
 A line containing just `retro` enables them. With `-- retro` or no entry,
 neither add-on changes graphics pipelines and ReShade effects stay off.
 The proxy remains installed. decktide leaves game settings alone. Use
-native resolution with temporal AA and upscaling off for crisp particle
-edges. Keep world-space motion vectors enabled for the tested material
+native resolution with temporal AA and upscaling off for crisp textures
+and particle edges. Keep world-space motion vectors enabled for the tested material
 layout.
 
 ## Install with the scripts
@@ -54,13 +64,14 @@ from the root of this repository. The default is a read-only plan.
 - `ROOT` contains `game`, `launcher` and `state`. `GAME` contains `binaries`.
   Use `--config PATH` for a nonstandard Steam `user_settings.config`.
 - Add `--yes` to apply. Omit `--zip` to assemble the same archive locally
-  from the pinned ReShade installer. Linux also retrieves the x64 shader
+  from the pinned ReShade installer and DirectX Shader Compiler release.
+  Linux also retrieves the x64 shader
   compiler from the Microsoft Windows SDK NuGet package. Windows uses
   the system compiler. `--offline FOLDER` uses only local archives. The
   names and SHA-256 values are in `retro/retro_assets.py`.
 - The scripts select a native 1280 × 720 window, object LOD 0.5, no
   temporal AA, jitter, frame generation or upscaling. Lighting is unchanged.
-  Use `--materials off` to omit the facet effect or `--preset foundry` to
+  Use `--materials off` to disable both facets and pixel textures or `--preset foundry` to
   start with the whole-frame grid.
 - For a standard Proton installation use the launch option printed by
   the installer. PrivateTide sets its own environment and uses a temporary
@@ -79,35 +90,91 @@ from the root of this repository. The default is a read-only plan.
 
 ## Switch looks
 
+For the pixel texture look in the standard Steam game, keep the
+**Particles.ini** preset and turn on **Options → Mod Options → Retro →
+Pixel textures**. The switch starts off, including for existing profiles.
+Leave **Facets** on for the flat look or turn it off to keep the original
+material shading. Neither switch changes the resolution or the HUD.
+
+The material add-on matches both shaders of each supported pair and
+requires seven render targets. On the matching skin, walker, fabric and
+terrain materials, it reads one texel from one mip level per base color
+layer. It keeps the game's fabric cutouts and respects the finest mip
+available while textures stream in. Other materials retain their usual
+filtering. Coverage can vary between game updates and scenes.
+
+In `binaries/ReShade.log`, look for `retro_order materials=1`, then
+`pixel_textures=1` after the setting is saved. The periodic and exit
+`retro_texture_stats` lines count pipeline creations and uses for each
+material. An increasing `binds` count shows the effect is in use.
+
 Press **Home** to open ReShade. Select **Foundry.ini** for a point-sampled
 640 × 360 grid across the entire frame, including the HUD. Select
-**Particles.ini** to return. Its technique list starts empty because the
-particle add-on runs during the game's own draws. For a different color
-grade, enable **PaletteDither** in the overlay. Disable it to restore
-the preset's original colors.
+**Particles.ini** to return. Its only technique is **PaletteDither**,
+because the particle add-on runs during the game's own draws. Turn off
+**Palette dither** in Mod Options to restore the game's original colors.
 
 The particle add-on uses variable rate shading (VRS) on matching
 transparent HDR particle draws. It keeps the game's depth test, per-pixel
-coverage, draw order and blending. Smoke, spray, flashes and blood use
-4 × 4 shading where available. The lingering flame uses 2 × 2 to keep
-small tips visible. Basic VRS supports 2 × 2 only. Without VRS, particle
-shading stays at native resolution. Surface replacements match four
-shader pairs and seven render targets. Particle decals can match the
-sprite path. Decals drawn as geometry retain normal detail.
+coverage, draw order and blending. Sizes divisible by 4 shade with 4 × 4
+VRS, other even sizes with 2 × 2 and odd sizes at full rate. Basic VRS
+supports 2 × 2 only. Without VRS, particle shading stays at native
+resolution. Particle decals can match the sprite path. Decals drawn as
+geometry retain normal detail.
+
+## Settings
+
+Open **Options**, then **Mod Options**, and select **Retro**. The page is
+in English or Russian, following the game language.
+
+- **Facets** (on): flat faceted shading from the material add-on.
+- **Facet scope** (`characters`): `characters` covers enemies, heroes and
+  weapons, `all` also static scenery.
+- **Pixel textures** (off) selects nearest-neighbor filtering on supported
+  base colors independently of **Facets** and **Pixel effects**.
+- **Pixel effects** (on): coarse cells and screen-door dither for fire,
+  smoke, blood, water and glass. Off leaves effects as the game draws them.
+- **Fire cell**, **Effect cell**, **Water cell** (4, 8 and 8): the effect
+  pixel size, 2 to 16 screen pixels, for the lingering flame, for smoke,
+  spray, flashes and blood, and for water, puddles, glass and other lit
+  transparent surfaces.
+- **Opacity floor** (25 %, 0 to 90): leaves out effect cells whose
+  coverage, or brightness for glowing effects, is below it, so thin haze
+  does not cover the screen with a sparse grid while dense smoke and fire
+  stay.
+- **Palette dither** (on): the full-screen palette pass.
+- **HUD** (`dither`): `dither` dithers the HUD with the scene, `palette`
+  snaps UI pixels to the palette without the dither pattern, `clean`
+  leaves the HUD as the game draws it, except while a level loads, when it
+  is dithered. `palette` needs ReShade's performance mode off.
+
+The retro mod saves the page half a second after the last change. The add-ons check the
+settings file once a second, so the switches, cells and floor apply a
+moment later; new cell sizes and floors rebuild the effect shaders in the
+background first. Facet scope and HUD mode apply after a restart.
+
+DMF saves the defaults on the first start with the mod. Until then, and
+without DMF, the add-ons use `FireCell`, `EffectCell`, `WaterCell`,
+`OpacityFloor`, `FacetScope` and `HudMode` from the `[RetroEffects]`
+section of `ReShade.ini`; `HudMode=clean` there processes the scene before
+the game draws its UI. A value saved in Mod Options overrides the same key
+there. Disabling the mod in the load order still turns everything off.
 
 ## Build and verify
 
 From the repository root, `python3 -IB retro/build.py --yes` produces
 `build/retro.zip` and prints its SHA-256. Add `--offline FOLDER` to use
-the pinned local ReShade setup archive. The builder refuses to overwrite
-a different archive. The Microsoft compiler is excluded from the ZIP.
+the pinned local ReShade setup and DirectX Shader Compiler archives. The
+builder refuses to overwrite a different archive. The ZIP places the x64
+`dxcompiler.dll` and `dxil.dll` of DXC 1.10.2611 next to the add-ons in
+`Retro/Addons`. The Microsoft D3DCompiler is excluded from the ZIP.
 
 On x86-64 Linux, `./retro/native/build_materials.sh --yes build` rebuilds
 Materials. Add `--particles` before the output directory for Particles.
 The build verifies each tool archive and checks each output DLL against
 the installer digest. Run `python3 -B -m unittest discover -s retro/tests`
 with Bash, a C++20 compiler and PowerShell 7 available. Set
-`RETRO_TEST_ARCHIVES` to the directory with both verified archives for
+`RETRO_TEST_ARCHIVES` to the directory with the verified archives for
 the real installer fixtures. The tests do not need the game. The
 optional shader check in `retro/tests/check_effect.sh` takes `--yes`,
 the ReShade API 21 source tree pinned in `retro/native/material_tools.sh`
@@ -118,3 +185,5 @@ and the path to DXC. It checks both passes at five resolutions.
 Original code is available under **MIT OR Apache-2.0**. See
 `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE` for the license texts and
 third-party terms. ReShade is distributed under its BSD 3-Clause license.
+The DirectX Shader Compiler libraries are distributed under the Microsoft
+Software License Terms for the DirectX Shader Compiler.

@@ -48,7 +48,11 @@ uint Rank(uint2 pixel)
 Surface shade_wrap(WrapInput input)
 {
     float4 color = DiffuseLayer(baseColor, baseMip, colorSampler, input.uv);
+#ifdef RETRO_PIXEL_TEXTURES
+    Surface surface = Matte(Pigment(baseColor, baseMip, colorSampler, input.uv), input.pixel.xy, input.world, input.previous, cameraId);
+#else
     Surface surface = Matte(color.rgb, input.pixel.xy, input.world, input.previous, cameraId);
+#endif
     surface.velocity = input.world - input.lastWorld;
     uint2 pixel = uint2(input.pixel.xy);
     float threshold = (Rank(pixel) * 4u + Rank(pixel >> 1) + 0.5) / 16.0;

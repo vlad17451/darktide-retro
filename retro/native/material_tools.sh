@@ -34,16 +34,24 @@ build_addon() {
     shift
     "$llvm/x86_64-w64-mingw32-clang++" "${common[@]}" -fms-extensions -fno-ident -Wno-pragma-pack \
         -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0a00 -DNTDDI_VERSION=0x0a000000 -I"$work" -Iretro/native \
-        -static -shared -s -Wl,--no-insert-timestamp "$@" -lbcrypt -o "$work/$name.addon64"
+        -static -shared -s -Wl,--no-insert-timestamp "$@" -lbcrypt -lole32 -o "$work/$name.addon64"
 }
 build_surfaces() {
     printf '#include <windows.h>\n' > "$work/Windows.h"
     python3 -IB retro/native/material_programs.py "$tools/dxc/bin/dxc" "$work"
     build_addon Materials retro/native/surfaces.cpp -fno-rtti -fno-exceptions -ffunction-sections -fdata-sections \
-        -Wl,--gc-sections -nostdlib -lkernel32 -lucrt -Wl,--entry,DllMain -D__USE_MINGW_ANSI_STDIO=0
+        -Wl,--gc-sections
 }
 build_particles() {
+    prepare_archive imgui imgui.tar.gz 055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961 \
+        https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.93.1-docking
     printf '#include <windows.h>\n' > "$work/Windows.h"
-    build_addon Particles retro/native/particles.cpp -fno-rtti -fno-exceptions -ffunction-sections -fdata-sections \
-        -Wl,--gc-sections
+    mkdir -p "$work/freestanding"
+    for name in stdint stddef float; do
+        printf '#include <%s.h>\n' "$name" > "$work/freestanding/c$name"
+    done
+    "$llvm/clang++" --target=x86_64-pc-windows-msvc "${common[@]}" -ffreestanding -nostdinc++ -fno-rtti -fno-exceptions \
+        -I"$work/freestanding" -c retro/native/runtime_calls.cpp -o "$work/runtime_calls.obj"
+    build_addon Particles retro/native/particles.cpp "$work/runtime_calls.obj" -isystem "$tools/imgui" -fno-rtti \
+        -fno-exceptions -ffunction-sections -fdata-sections -Wl,--gc-sections
 }

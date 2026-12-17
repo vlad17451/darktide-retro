@@ -26,10 +26,14 @@ float4 DiffuseLayer(uint atlas, uint available, uint filtering, float2 uv)
     return textures[atlas].SampleBias(filters[filtering], uv, 0.75, int2(0, 0), max(2.0, finest));
 }
 
+#ifdef RETRO_PIXEL_TEXTURES
+#include "nearest.hlsli"
+#else
 float3 Pigment(uint atlas, uint available, uint filtering, float2 uv)
 {
     return DiffuseLayer(atlas, available, filtering, uv).rgb;
 }
+#endif
 
 float2 Facet(float3 world)
 {

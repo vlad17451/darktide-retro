@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import retro_assets
@@ -69,3 +69,40 @@ class AssetTests(unittest.TestCase):
         with patch.object(retro_assets.subprocess, "run", side_effect=download) as request:
             self.assertEqual(retro_assets.obtain(self.pin), self.dll)
         request.assert_called_once()
+
+    def make_compiler_release(self, compiler=b"compiler", signer=b"signer"):
+        release = self.root / retro_assets.DXCOMPILER.name
+        with ZipFile(release, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr("bin\\arm64\\dxcompiler.dll", b"arm64")
+            archive.writestr("bin\\x64\\dxcompiler.dll", compiler)
+            archive.writestr("bin\\x64\\dxil.dll", signer)
+            archive.writestr("LICENSE-MS.txt", b"terms")
+        archive_hash = digest(release.read_bytes())
+        return [pin._replace(archive_hash=archive_hash, dll_hash=digest(data))
+                for pin, data in ((retro_assets.DXCOMPILER, compiler), (retro_assets.DXIL, signer))]
+
+    def test_obtains_both_compiler_libraries_from_one_release_with_backslash_paths(self):
+        pins = self.make_compiler_release()
+        self.assertEqual(retro_assets.DXCOMPILER.name, "dxc_2026_11_26.zip")
+        self.assertEqual(list(retro_assets.DXC.values()), [retro_assets.DXCOMPILER, retro_assets.DXIL])
+        with patch.object(retro_assets, "download") as network:
+            self.assertEqual(retro_assets.obtain_all(pins, self.root), [b"compiler", b"signer"])
+        network.assert_not_called()
+        mixed = [pins[0], self.pin]
+        with self.assertRaisesRegex(ValueError, "one pinned archive"):
+            retro_assets.obtain_all(mixed, self.root)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            retro_assets.obtain_all([pins[0], pins[1]._replace(dll_hash="0" * 64)], self.root)
+
+    def test_compiler_limits_admit_the_release_but_still_bound_each_member(self):
+        large = bytes(retro_assets.LIMIT + 1)
+        compiler, signer = self.make_compiler_release(compiler=large, signer=large)
+        self.assertEqual(retro_assets.obtain(compiler, self.root), large)
+        with self.assertRaisesRegex(ValueError, "library size"):
+            retro_assets.obtain(signer, self.root)
+        with self.assertRaisesRegex(ValueError, "library size"):
+            retro_assets.obtain(compiler._replace(dll_limit=retro_assets.LIMIT), self.root)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            retro_assets.obtain(compiler._replace(archive_limit=1024), self.root)
+        self.assertEqual(retro_assets.SETUP.archive_limit, retro_assets.LIMIT)
+        self.assertGreater(retro_assets.COMPILER.archive_limit, retro_assets.DXCOMPILER.archive_limit)

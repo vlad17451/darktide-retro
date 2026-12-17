@@ -121,6 +121,23 @@ int main()
         Block truncated(streams.begin(), streams.begin() + size);
         assert(!particles::sprite(shader(instance, unlit, truncated), shader(unlit, target)));
     }
+    const Block surface = fields({{"POSITION", 0}, {"NORMAL", 0}, {"TEXCOORD", 0}});
+    const Block lit_pixel = shader(uv, target);
+    assert(particles::lit_surface(shader(surface, uv), lit_pixel));
+    assert(!particles::unlit_effect(shader(surface, uv), lit_pixel));
+    assert(!particles::lit_surface(shader(fields({{"POSITION", 0}, {"TEXCOORD", 0}}), uv), lit_pixel));
+    assert(!particles::lit_surface(shader(fields({{"POSITION", 0}, {"NORMAL", 0}, {"BLENDINDICES", 0}}), uv), lit_pixel));
+    assert(!particles::lit_surface(shader(fields({{"SV_VertexID", 0}, {"POSITION", 0}, {"NORMAL", 0}}), uv), lit_pixel));
+    assert(!particles::lit_surface(shader(surface, uv), shader(uv, fields({{"SV_Target", 0}, {"SV_Target", 1}}))));
+    assert(!particles::lit_surface(shader(surface, uv), shader(fields({{"TEXCOORD", 0}}), target)));
+    assert(!particles::lit_surface(sprite, pixel));
+    const Block glyphs = fields({{"SV_Position", 0}, {"COLOR", 0}, {"GLYPH", 0}, {"TEXCCORD", 0}});
+    assert(particles::gui(shader(glyphs, target)));
+    assert(!particles::gui(shader(fields({{"SV_Position", 0}, {"GLYPH", 1}}), target)));
+    assert(!particles::gui(shader(fields({{"SV_Position", 0}, {"GLYPHS", 0}}), target)));
+    assert(!particles::gui(shader(glyphs, fields({{"SV_Target", 0}, {"SV_Target", 1}}))));
+    assert(!particles::gui(pixel));
+    assert(!particles::gui(lit_pixel));
     for (size_t size = 0; size < sprite.size(); ++size)
         assert(!particles::sprite(particles::Bytes(sprite).first(size), pixel));
     for (size_t size = 0; size < pixel.size(); ++size)

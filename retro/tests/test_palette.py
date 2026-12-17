@@ -21,6 +21,17 @@ class PaletteTests(unittest.TestCase):
         for shader in ("Foundry", "PaletteDither"):
             self.assertIn("RetroSample", (root / f"Shaders/{shader}.fx").read_text())
 
+    def test_particles_preset_dithers_every_native_pixel_with_the_one_stop_curve(self):
+        root = palette_reference.LUT.parents[1]
+        preset = (root / "Particles.ini").read_text()
+        self.assertEqual(preset.splitlines()[0], "Techniques=PaletteDither@PaletteDither.fx")
+        self.assertIn("[PaletteDither.fx]\nExposure=1.000000\nContrast=1.125000\nShadowGamma=1.000000", preset)
+        self.assertIn("#define RETRO_PITCH 1u", (root / "Shaders/PaletteDither.fx").read_text())
+        source = Image.new("RGB", (16, 16), (120, 120, 120))
+        actual = palette_reference.apply(source, 1, exposure=1, contrast=1.125)
+        self.assertEqual(actual.crop((0, 0, 8, 8)).tobytes(), actual.crop((8, 8, 16, 16)).tobytes())
+        self.assertGreater(len(actual.crop((0, 0, 8, 8)).getcolors()), 1)
+
     def test_original_table(self):
         lut = palette_reference.LUT
         self.assertEqual(hashlib.sha256(lut.read_bytes()).hexdigest(),
@@ -76,3 +87,26 @@ class PaletteTests(unittest.TestCase):
         dark = Image.new("RGB", (32, 32), (18, 21, 9))
         self.assertNotEqual(palette_reference.apply(dark, 2).tobytes(),
                             palette_reference.apply(dark, 2, shadow_gamma=0.8).tobytes())
+
+    def test_gui_pixels_snap_to_the_nearest_lattice_colour_without_noise(self):
+        source = Image.new("RGB", (16, 16), (120, 120, 120))
+        source.paste((8, 24, 25), (0, 0, 16, 8))
+        snapped = palette_reference.nearest(source)
+        with Image.open(palette_reference.LUT) as table:
+            self.assertEqual(snapped.crop((0, 0, 16, 8)).getcolors(), [(128, table.getpixel((1 * 16 + 0, 1))[:3])])
+            self.assertEqual(snapped.crop((0, 8, 16, 16)).getcolors(), [(128, table.getpixel((7 * 16 + 7, 7))[:3])])
+        dithered = palette_reference.apply(source, 1, exposure=1, contrast=1.125)
+        self.assertGreater(len(dithered.crop((0, 8, 16, 16)).getcolors()), 1)
+
+    def test_masked_difference_accepts_dithered_scene_with_snapped_gui(self):
+        source = Image.new("RGB", (16, 16), (120, 120, 120))
+        dithered = palette_reference.apply(source, 1, exposure=1, contrast=1.125)
+        snapped = palette_reference.nearest(source)
+        presented = dithered.copy()
+        presented.paste(snapped.crop((0, 0, 4, 2)), (0, 0))
+        result = palette_reference.masked_difference(dithered, snapped, presented)
+        expected_snapped = sum(dithered.getpixel((x, y)) != snapped.getpixel((x, y)) for x in range(4) for y in range(2))
+        self.assertEqual(result, {"pixels": 256, "mismatched": 0, "snapped": expected_snapped})
+        self.assertGreater(expected_snapped, 0)
+        presented.putpixel((15, 15), (1, 2, 3))
+        self.assertEqual(palette_reference.masked_difference(dithered, snapped, presented)["mismatched"], 1)

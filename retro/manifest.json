@@ -3,8 +3,8 @@
     "Foundry.ini": "b264996259e3c41ba20cc7f4196ea1534c91f0cb620bb6b46aacd9f6b64281de",
     "ReShade.ini": "cbd375bed0bd0101233d483b5dc19165c07e14b327b4463207e98a0fd342b083",
     "Shaders/Foundry.fx": "55a947cc81d96c94f4eab618e2b99c478a9f1bf81423d1a5eae8cfd1fed2714c",
-    "Shaders/PaletteDither.fx": "9848d5b596715b42f2b857aefeebf1efab65dde65c61fd605ecd3e326f14b1b4",
-    "Shaders/Retro.fxh": "d3051a810c41ba52bb62797d3916944ca99b6dbdf2c4758531ece18d5618a3c1",
+    "Shaders/PaletteDither.fx": "6dc1ce3824a11872f127cf904824f8280368f351c8aa273ea66cdc6e95088743",
+    "Shaders/Retro.fxh": "1971d82c1470ae4528ce89fc2371dbe044240ab060e981a1178985b511532d9e",
     "Textures/standard_color.png": "7489b9326f337e63b040e2a83d220a257803f5ac716e5d8bf095b4f8ab86d7ed"
   },
   "dxgi": "3077d9683d2a567dc86c2d936d817b6e9cb7bdd31f060eb8223f6abd6addc75b",

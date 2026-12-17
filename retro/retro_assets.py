@@ -7,11 +7,16 @@ from typing import NamedTuple
 from zipfile import ZipFile
 
 
+LIMIT = 16 * 1024 * 1024
+
+
 class Asset(NamedTuple):
     url: str
     archive_hash: str
     member: str
     dll_hash: str
+    archive_limit: int = LIMIT
+    dll_limit: int = LIMIT
 
     @property
     def name(self):
@@ -30,12 +35,24 @@ COMPILER = Asset(
     "1c8b332abba402808880ddba4d70e663f834ded44cf4771a2c191e9485e7cdcd",
     "c/Redist/D3D/x64/d3dcompiler_47.dll",
     "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
+    160 * 1024 * 1024,
 )
+DXC_RELEASE = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+DXC_ARCHIVE_SHA256 = "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+DXC_ARCHIVE_LIMIT = 32 * 1024 * 1024
+DXCOMPILER = Asset(
+    DXC_RELEASE, DXC_ARCHIVE_SHA256, "bin/x64/dxcompiler.dll",
+    "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238", DXC_ARCHIVE_LIMIT, 24 * 1024 * 1024,
+)
+DXIL = Asset(
+    DXC_RELEASE, DXC_ARCHIVE_SHA256, "bin/x64/dxil.dll",
+    "5f85c590a2580c261c8969d1667b8ffeb9bd4bb4e983e067ec880ae4e7039b85", DXC_ARCHIVE_LIMIT,
+)
+DXC = {"Addons/dxcompiler.dll": DXCOMPILER, "Addons/dxil.dll": DXIL}
 LEGACY_MATERIALS_SHA256 = "e16649365b020462790fce49cd6a26105852c4a652521f2d38cded038c73af98"
-MATERIALS_SHA256 = "b172188da5e17f8e4baea7cf2d3a760ab89b6399ea706aae9761219001ba4811"
-PARTICLES_SHA256 = "5cf9b6209ec0b982256d3368ff499aec42a12d0824d2a5ae2f78659889bce1c9"
+MATERIALS_SHA256 = "4c73b22a2d65b33680a111c05c41ea9545c55479245d9eeb57da4e77612b4705"
+PARTICLES_SHA256 = "fc0467c279ce8f2358abad19aa00e02da7474a7f8ef8206b1ab9094f76ea5559"
 OVERRIDES = "d3dcompiler_47=n;dxgi=n,b"
-LIMIT = 16 * 1024 * 1024
 
 
 def verify(data, expected, name):
@@ -56,23 +73,37 @@ def download(url, package, limit):
 
 
 def obtain(pin, offline=None, *, work=None):
-    limit = 160 * 1024 * 1024 if pin.name.endswith(".nupkg") else LIMIT
+    return obtain_all((pin,), offline, work=work)[0]
+
+
+def obtain_all(pins, offline=None, *, work=None):
+    source, *_ = pins
+    archives = {(pin.url, pin.archive_hash, pin.archive_limit) for pin in pins}
+    if len(archives) != 1:
+        raise ValueError("Libraries obtained together must come from one pinned archive.")
+    limit = source.archive_limit
     with tempfile.TemporaryFile(dir=work) as package:
         if offline is None:
-            download(pin.url, package, limit)
+            download(source.url, package, limit)
         else:
-            with (offline / pin.name).open("rb") as source:
-                while chunk := source.read(1024 * 1024):
+            with (offline / source.name).open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
                     if package.tell() + len(chunk) > limit:
-                        raise ValueError(f"Archive exceeds the size limit for {pin.name}.")
+                        raise ValueError(f"Archive exceeds the size limit for {source.name}.")
                     package.write(chunk)
         if package.tell() > limit:
-            raise ValueError(f"Download exceeds the size limit for {pin.name}.")
+            raise ValueError(f"Download exceeds the size limit for {source.name}.")
         package.seek(0)
-        if hashlib.file_digest(package, "sha256").hexdigest() != pin.archive_hash:
-            raise ValueError(f"SHA-256 mismatch for {pin.name}.")
+        if hashlib.file_digest(package, "sha256").hexdigest() != source.archive_hash:
+            raise ValueError(f"SHA-256 mismatch for {source.name}.")
         with ZipFile(package) as archive:
-            if archive.getinfo(pin.member).file_size > LIMIT:
-                raise ValueError(f"Unexpected library size for {pin.member}.")
-            dll = archive.read(pin.member)
-    return verify(dll, pin.dll_hash, pin.member)
+            entries = {entry.filename.replace("\\", "/"): entry for entry in archive.infolist()}
+            libraries = []
+            for pin in pins:
+                entry = entries.get(pin.member)
+                if entry is None:
+                    raise ValueError(f"Missing {pin.member} in {source.name}.")
+                if entry.file_size > pin.dll_limit:
+                    raise ValueError(f"Unexpected library size for {pin.member}.")
+                libraries.append(verify(archive.read(entry), pin.dll_hash, pin.member))
+    return libraries

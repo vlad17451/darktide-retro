@@ -9,7 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retro_install as installer
+from test_install import fixture_compilers
 
 
 class EntryTests(unittest.TestCase):
@@ -35,12 +37,18 @@ class EntryTests(unittest.TestCase):
             f"app.GAME_HASH = {installer.digest(self.exe)!r}\n"
             "app.reject_running = lambda: None\n"
         )
-        if "RETRO_TEST_ARCHIVES" not in os.environ:
+        if "RETRO_TEST_ARCHIVES" in os.environ:
+            wrapper += "app.run(sys.argv[1], sys.argv[2:])\n"
+        else:
+            self.compilers = self.enterContext(fixture_compilers(installer))
             wrapper += "app.retro_assets.obtain = lambda pin, *args, **kw: pin.name.encode()\n"
             wrapper += ("decode = app.retro_package.decode\n"
-                        "fixture = app.sha(app.retro_assets.SETUP.name.encode())\n"
-                        "app.retro_package.decode = lambda data, files, pin: decode(data, files, fixture)\n")
-        wrapper += "app.run(sys.argv[1], sys.argv[2:])\n"
+                        "fixture = app.retro_assets.SETUP._replace(dll_hash=app.sha(app.retro_assets.SETUP.name.encode()))\n"
+                        "app.retro_package.decode = lambda data, files, pins: decode(data, files, {**pins, app.retro_package.DXGI: fixture})\n"
+                        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+                        "from test_install import fixture_compilers\n"
+                        "with fixture_compilers(app):\n"
+                        "    app.run(sys.argv[1], sys.argv[2:])\n")
         (self.folder / "retro_install.py").write_text(wrapper)
         self.env = dict(os.environ, HOME=str(self.root), POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off",
                         DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_CLI_HOME=str(self.root))
@@ -82,6 +90,8 @@ class EntryTests(unittest.TestCase):
         manifest = self.binaries / "Retro/manifest.json"
         self.assertEqual(installer.digest(manifest), installer.NATIVE_PROFILES[startup, mode])
         self.assertEqual(installer.digest(manifest.parent / installer.PARTICLE_FILE), installer.retro_assets.PARTICLES_SHA256)
+        for name, pin in installer.retro_assets.DXC.items():
+            self.assertEqual(installer.digest(manifest.parent / name), pin.dll_hash)
         self.assertEqual((self.game / "mods/mod_load_order.txt").read_bytes(), b"retro\n")
         for name, data in installer.retro_package.mod_files().items():
             self.assertEqual((self.game / "mods/retro" / name).read_bytes(), data)

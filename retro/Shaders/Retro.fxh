@@ -58,7 +58,11 @@ float3 LiftShadows(float3 color)
 
 float4 RetroSample(float4 position, out uint2 cell)
 {
+#ifdef RETRO_PITCH
+    const uint pitch = RETRO_PITCH;
+#else
     const uint pitch = max(1u, (BUFFER_HEIGHT + 180u) / 360u);
+#endif
     cell = uint2(position.xy) / pitch;
     uint2 sample_at = min(cell * pitch + pitch / 2u, uint2(BUFFER_WIDTH - 1, BUFFER_HEIGHT - 1));
     float4 pixel = tex2Dfetch(ScenePoint, int2(sample_at));

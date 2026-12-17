@@ -7,6 +7,14 @@ import retro_settings
 
 
 class SettingsTests(unittest.TestCase):
+    def test_window_can_take_the_player_resolution(self):
+        original = (b'screen_mode = "fullscreen"\nfullscreen = true\nborderless_fullscreen = false\n'
+                    b'screen_resolution = [ 1920 1080 ]\nlast_windowed_resolution = [ 1920 1080 ]\n')
+        result = retro_settings.windowed(original, size=(2560, 1440))
+        self.assertIn(b'screen_resolution = [2560 1440]', result)
+        self.assertIn(b'last_windowed_resolution = [2560 1440]', result)
+        self.assertIn(b'screen_mode = "window"', result)
+
     def test_deployed_preset_uses_a_fixed_window_and_leaves_lighting_alone(self):
         original = (b'master_render_settings = {}\r\nrender_settings = { bloom_enabled = true }\r\n'
                     b'screen_mode = "fullscreen"\r\nscreen_resolution = [ 2560 1440 ]\r\n')

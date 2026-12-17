@@ -103,12 +103,15 @@ def edit(data, changes):
     return text.encode("utf-8")
 
 
-def windowed(data, *, require_existing=True):
+def windowed(data, *, require_existing=True, size=None):
     text = data.decode("utf-8")
     root = members(list(tokens(text)))
     edits = []
     missing = []
-    for key, target in WINDOW.items():
+    window = dict(WINDOW)
+    if size:
+        window.update(screen_resolution=f"[{size[0]} {size[1]}]", last_windowed_resolution=f"[{size[0]} {size[1]}]")
+    for key, target in window.items():
         field = root.get(key)
         if not field and not require_existing:
             missing.append(f"{key} = {target}")

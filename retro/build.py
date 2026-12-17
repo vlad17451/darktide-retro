@@ -37,7 +37,7 @@ def build(destination, offline):
 def main():
     parser = argparse.ArgumentParser(description="Build a verified Darktide Retro archive for decktide.")
     parser.add_argument("--output", type=Path, default=ROOT.parent / "build")
-    parser.add_argument("--offline", type=Path, help="Use the pinned ReShade setup archive in this folder.")
+    parser.add_argument("--offline", type=Path, help="Use the pinned ReShade setup and DirectX Shader Compiler archives in this folder.")
     parser.add_argument("--yes", action="store_true", help="Write the archive.")
     args = parser.parse_args()
     destination = args.output.expanduser().absolute() / "retro.zip"

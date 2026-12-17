@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import hashlib
 import io
 import json
@@ -23,6 +23,23 @@ def snapshot(root):
     return {str(path.relative_to(root)): path.read_bytes() if path.is_file() else None for path in root.rglob("*")}
 
 
+@contextmanager
+def fixture_compilers(app):
+    assets = app.retro_assets
+    fixtures = {name: pin._replace(dll_hash=app.sha(pin.member.encode())) for name, pin in assets.DXC.items()}
+    verify = assets.verify
+
+    def accept_native_manifest(data, pin, name):
+        return data if name == "native manifest" else verify(data, pin, name)
+
+    with patch.dict(assets.DXC, fixtures):
+        with patch.object(assets, "verify", accept_native_manifest):
+            profiles = {key: app.sha(app.payload(key[1], preset=key[0])["manifest.json"]) for key in app.NATIVE_PROFILES}
+        obtain_all = patch.object(assets, "obtain_all", side_effect=lambda pins, *args, **kw: [pin.member.encode() for pin in pins])
+        with patch.dict(app.NATIVE_PROFILES, profiles), obtain_all as compilers:
+            yield compilers
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -35,9 +52,9 @@ class InstallerTests(unittest.TestCase):
         write(self.steam / "binaries/Darktide.exe", self.exe)
         self.enterContext(patch.object(installer, "GAME_HASH", hashlib.sha256(self.exe).hexdigest()))
         decode = installer.retro_package.decode
-        fixture = installer.sha(installer.retro_assets.SETUP.member.encode())
-        self.enterContext(patch.object(installer.retro_package, "decode",
-                                       side_effect=lambda data, expected, pin: decode(data, expected, fixture)))
+        fixture = installer.retro_assets.SETUP._replace(dll_hash=installer.sha(installer.retro_assets.SETUP.member.encode()))
+        self.enterContext(patch.object(installer.retro_package, "decode", side_effect=lambda data, expected, pins: decode(
+            data, expected, {**pins, installer.retro_package.DXGI: fixture})))
         self.assets = self.enterContext(patch.object(installer.retro_assets, "obtain",
                                                      side_effect=lambda pin, *args, **kw: pin.member.encode()))
         self.enterContext(patch.object(installer, "reject_running"))
@@ -49,6 +66,8 @@ class InstallerTests(unittest.TestCase):
             for platform, name in installer.LAUNCHERS.items():
                 write(folder / name, code)
                 self.enterContext(patch.dict(installer.CURRENT_LAUNCHERS, {platform: installer.sha(code)}))
+        self.released_profiles = dict(installer.NATIVE_PROFILES)
+        self.compilers = self.enterContext(fixture_compilers(installer))
         self.args = ["--steam", str(self.steam)]
 
     def run_plan(self, *args, platform="linux"):
@@ -72,7 +91,7 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((binaries / "d3dcompiler_47.dll").is_file())
         self.assertTrue((binaries / "Retro/Shaders/PaletteDither.fx").is_file())
         self.assertIn(r"PresetPath=.\Retro\Particles.ini", (binaries / "ReShade.ini").read_text())
-        self.assertEqual((binaries / "Retro/Particles.ini").read_text().splitlines()[0], "Techniques=")
+        self.assertEqual((binaries / "Retro/Particles.ini").read_text().splitlines()[0], "Techniques=PaletteDither@PaletteDither.fx")
         self.assertEqual((binaries / "Retro/Foundry.ini").read_text().splitlines()[0], "Techniques=Foundry@Foundry.fx")
         self.assertIn(b"fsr_quality = 0", self.config.read_bytes())
         self.assertIn(b"bloom_enabled = true", self.config.read_bytes())
@@ -166,6 +185,33 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(before, snapshot(self.root))
         self.assets.assert_not_called()
 
+    def test_shader_compiler_is_installed_next_to_the_particles_addon_and_removed_on_rollback(self):
+        before = snapshot(self.root)
+        self.assertIn("dxc_2026_11_26.zip", self.run_plan())
+        self.compilers.assert_not_called()
+        self.run_plan("--yes")
+        self.compilers.assert_called_once()
+        folder = self.steam / "binaries/Retro"
+        receipt = json.loads((self.steam / ".foundry-backup/receipt.json").read_bytes())
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        for name, pin in installer.retro_assets.DXC.items():
+            self.assertTrue(name.startswith("Addons/"))
+            self.assertEqual(installer.digest(folder / name), pin.dll_hash)
+            self.assertEqual(receipt["files"][name], pin.dll_hash)
+            self.assertEqual(manifest["files"][name], pin.dll_hash)
+        self.run_plan("--rollback", "--yes")
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_changed_shader_compiler_blocks_reinstall_and_is_preserved_on_rollback(self):
+        self.run_plan("--yes")
+        compiler = self.steam / "binaries/Retro/Addons/dxcompiler.dll"
+        compiler.write_bytes(b"replaced compiler")
+        with self.assertRaisesRegex(ValueError, "shader compiler changed"):
+            self.run_plan("--yes")
+        self.run_plan("--rollback", "--yes")
+        self.assertEqual([path.name for path in (self.steam / "binaries").iterdir()], ["Darktide.exe"])
+        self.assertIn(b"replaced compiler", snapshot(self.root).values())
+
     def test_changed_mod_file_is_preserved_outside_the_game(self):
         self.run_plan("--yes")
         path = self.steam / "mods/retro/retro.mod"
@@ -175,6 +221,18 @@ class InstallerTests(unittest.TestCase):
         self.run_plan("--rollback", "--yes")
         self.assertFalse(path.exists())
         self.assertIn(b"modified mod", snapshot(self.root).values())
+
+    def test_new_steam_executable_is_accepted_only_for_standard_installations(self):
+        with patch.object(installer, "GAME_HASH", "0" * 64), patch.object(installer, "STEAM_GAME_HASH", installer.sha(self.exe)):
+            for platform in ("linux", "windows"):
+                self.args = ["--steam", str(self.steam), "--config", str(self.config)]
+                before = snapshot(self.root)
+                self.run_plan("--yes", platform=platform)
+                self.run_plan("--rollback", "--yes", platform=platform)
+                self.assertEqual(snapshot(self.root), before)
+                self.prepare_private(platform)
+                with self.assertRaisesRegex(ValueError, "build"):
+                    self.run_plan(platform=platform)
 
     def test_wrong_build_damaged_config_and_foreign_targets_are_rejected(self):
         with patch.object(installer, "GAME_HASH", "0" * 64), self.assertRaisesRegex(ValueError, "build"):
@@ -335,7 +393,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(installer.digest(addon), installer.retro_assets.MATERIALS_SHA256)
         for platform in ("linux", "windows"):
             launcher = (installer.RELEASE / installer.LAUNCHERS[platform]).read_bytes()
-            for entry in (installer.PROFILE_HASH, *installer.MATERIAL_PROFILES.values(), *installer.NATIVE_PROFILES.values()):
+            for entry in (installer.PROFILE_HASH, *installer.MATERIAL_PROFILES.values(), *self.released_profiles.values()):
                 self.assertIn(entry.encode(), launcher)
             for private in (True, False):
                 for mode in ("on", "off"):

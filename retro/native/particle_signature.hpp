@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <span>
 #include <string_view>
 
@@ -84,6 +86,44 @@ inline bool flame(Bytes pixel)
     constexpr uint8_t lingering[] = {0x41, 0x93, 0x74, 0x6f, 0x53, 0xfe, 0xc4, 0x41,
                                      0x59, 0xb2, 0xc4, 0xea, 0x08, 0x48, 0xaf, 0x15};
     return pixel.size() == 12560 && !std::memcmp(pixel.data() + 4, lingering, sizeof(lingering));
+}
+
+inline bool unlit_effect(Bytes vertex, Bytes pixel)
+{
+    constexpr std::string_view allowed[] = {"SV_VertexID", "SV_InstanceID", "POSITION", "COLOR", "TEXCOORD"};
+    const Bytes inputs = signature(vertex, "ISG1");
+    if (inputs.size() < 8 || word(inputs, 4) != 8)
+        return false;
+    const auto count = word(inputs, 0);
+    if (!count || count > (inputs.size() - 8) / 32)
+        return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const size_t name = word(inputs, 8 + 32 * i + 4);
+        if (name >= inputs.size())
+            return false;
+        const auto rest = std::string_view(reinterpret_cast<const char *>(inputs.data() + name), inputs.size() - name);
+        const auto semantic = rest.substr(0, rest.find('\0'));
+        if (std::find(std::begin(allowed), std::end(allowed), semantic) == std::end(allowed))
+            return false;
+    }
+    const Bytes target = signature(pixel, "OSG1");
+    return has(target, "SV_Target", 0) && word(target, 0) == 1 && has(signature(pixel, "ISG1"), "SV_Position", 0);
+}
+
+inline bool lit_surface(Bytes vertex, Bytes pixel)
+{
+    const Bytes inputs = signature(vertex, "ISG1");
+    const bool rigid_mesh = has(inputs, "POSITION", 0) && has(inputs, "NORMAL", 0) && !has(inputs, "BLENDINDICES", 0);
+    if (!rigid_mesh || has(inputs, "SV_VertexID", 0))
+        return false;
+    const Bytes target = signature(pixel, "OSG1");
+    return has(target, "SV_Target", 0) && word(target, 0) == 1 && has(signature(pixel, "ISG1"), "SV_Position", 0);
+}
+
+inline bool gui(Bytes pixel)
+{
+    const Bytes target = signature(pixel, "OSG1");
+    return has(signature(pixel, "ISG1"), "GLYPH", 0) && has(target, "SV_Target", 0) && word(target, 0) == 1;
 }
 
 inline bool sprite(Bytes vertex, Bytes pixel)

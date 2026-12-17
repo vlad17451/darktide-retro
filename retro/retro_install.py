@@ -21,26 +21,36 @@ import retro_settings
 
 BUILD = "27237733"
 GAME_HASH = "2db1037360ea99b7b5744a65ade37876e48d612c9adf2f90cd686ac819a13be7"
+STEAM_BUILD = "27321032"
+STEAM_GAME_HASH = "ae683a17ec0b008d49251348c7d96b2942e1026eefe60a50e842a660cd4c97bc"
 DEFAULT_MATERIALS = "on"
 DEFAULT_PRESET = "particles"
 PRESETS = {"particles": "Particles", "foundry": "Foundry"}
 MATERIAL_PROFILES = {
-    "off": "6c6b037852d886eb81133611f54b51390c8d8934cf67a4d79c6ac7e10cef1dce",
-    "on": "8c4b9cb5aec75133ac09733b2d2f847fedacd1621bbacf972db4733a04fe4ce3",
+    "off": "201d3f89b4f4ef2717cd53fd9e03c56ba7bea38a71a60a0c261d883753b0aecb",
+    "on": "d6bb6b6321694a0951108d8b7a0a958b407d56c54e58a957bca564dc093b43af",
 }
 NATIVE_PROFILES = {
-    ("particles", "on"): "1e8079a2c118905ee94d6e87edfb544727d17f20b418a8a59b7d8017dcde3fe5",
-    ("particles", "off"): "fa26ee96788d1c1eee1ea0b4891d0d79716cff3d6fe3280d1988dd22aa288ccf",
-    ("foundry", "on"): "b46a3d5fb8b0e7b93d4e477bf85b9788567bf8b1f701c7879839c964d3414b4c",
-    ("foundry", "off"): "dc70101b79dc9399425c27caae449b677b2a04d6f23c13fdc3734ecea09a6f0b",
+    ("particles", "on"): "b42ae19db1545bed320174db8c5d4f821172dedc7bdad085ffebae9957c34415",
+    ("particles", "off"): "09f490e1acd4c03c6d965c3118a97e0be1fa75e85c949cbb5d88ec89791038ff",
+    ("foundry", "on"): "02ff1decd58ed45ae96c83c326fd9b92150c91a59a8a90d3e149aa770e012fba",
+    ("foundry", "off"): "006ef825d43be8298c9d0b8d1f515e4fe6dbeab1c6c61fabf105b2f64e2dc78d",
 }
 MATERIAL_FILE = "Addons/Materials.addon64"
 PARTICLE_FILE = "Addons/Particles.addon64"
-PROFILE_HASH = "1e0df929f8c717af03a58f1628fedca911ba477871c0cba00d6e1de23875c169"
+PROFILE_HASH = "87d48a1274ae6d7273aa157c977dbd261a94982b262cc6c14cb50b602773b703"
 PROTON = Path("pfx/drive_c/users/steamuser/AppData/Roaming")
 SETTINGS = Path("Fatshark/Darktide/user_settings.config")
 LAUNCHERS = {"linux": "linux/app.py", "windows": "windows/Package.ps1"}
+MOD_OPTIONS_LAUNCHERS = {
+    "linux": "5dc4502cbcbaf30455af88e4aeed0a544996e278595ca76e439e154e3bc77ac8",
+    "windows": "7bfc854eb09a2aa354e9fefa08fd735a464450dfb30dea22a862df06bb10c580",
+}
 CURRENT_LAUNCHERS = {
+    "linux": "dcf1e0b5939655eb21c182559bddf8fa7fa80dda2fbf268a51de22440e0ac5cf",
+    "windows": "ebe2b3c2c47afb7241eb37bf2e56031dbc572f08737178343b81896e4fb546d8",
+}
+FIRST_PARTICLES = {
     "linux": "0d4e3720a7cb180efbf3a4efad25a2fe5b0aa46ac46f630a42e53c37ddf1c6bd",
     "windows": "e0c12a3db6e6fd3f8ef2078e161114146e4f70651f468df38c37ab1c89327af0",
 }
@@ -115,6 +125,7 @@ def payload(materials=None, *, preset=None):
         startup = PRESETS[preset].encode() + b".ini"
         files["ReShade.ini"] = files["ReShade.ini"].replace(b"Foundry.ini", startup)
         manifest["files"] = {name: sha(value) for name, value in files.items()}
+        manifest["files"].update({name: pin.dll_hash for name, pin in retro_assets.DXC.items()})
         data = (json.dumps(manifest, indent=2) + "\n").encode()
         retro_assets.verify(data, NATIVE_PROFILES[preset, materials], "native manifest")
     return {**files, "manifest.json": data}
@@ -177,9 +188,10 @@ def supported_launcher(platform, installed):
     if pin == CURRENT_LAUNCHERS[platform]:
         return installed
     source = RELEASE / LAUNCHERS[platform]
+    previous = (LEGACY, FIRST_FOUNDRY, FLAT_SURFACES, FOUNDRY_GUARD, FIRST_PARTICLES, MOD_OPTIONS_LAUNCHERS)
     if pin == FACET_LAUNCHERS[platform]:
         candidate = extend_profiles(platform, installed)
-    elif pin in (version[platform] for version in (LEGACY, FIRST_FOUNDRY, FLAT_SURFACES, FOUNDRY_GUARD)) and source.is_file():
+    elif pin in (version[platform] for version in previous) and source.is_file():
         candidate = regular(source).read_bytes().replace(b"\r\n", b"\n")
     else:
         raise ValueError("Unknown PrivateTide launcher. Install the matching PrivateTide release first.")
@@ -257,8 +269,11 @@ class Deployment:
         self.identity = dict(platform=platform, private=self.private, root=str(self.root), config=str(config))
 
     def prepare(self):
-        if digest(self.binary / "Darktide.exe") != GAME_HASH:
-            raise ValueError(f"Expected the supported Darktide build {BUILD}.")
+        executable = digest(self.binary / "Darktide.exe")
+        current_steam = not self.private and executable == STEAM_GAME_HASH
+        if executable != GAME_HASH and not current_steam:
+            builds = BUILD if self.private else f"{STEAM_BUILD} or {BUILD}"
+            raise ValueError(f"Expected Darktide build {builds}.")
         conflict = next((item for item in self.binary.iterdir() if item.name.casefold() in RESERVED), None)
         if conflict:
             raise ValueError(f"Existing graphics file or directory, refusing to overwrite: {conflict}")
@@ -345,6 +360,7 @@ class Deployment:
             raise ValueError("The load order changed during download.")
         reject_running()
         ini = package[retro_package.INI] if files == defaults else retro_package.installed_ini(files)
+        files = {**files, **{name: package[retro_package.PROFILE + name] for name in retro_assets.DXC}}
         record = dict(version=2, identity=self.identity, created_mods=not self.mod.parent.exists(),
                       originals={k: sha(v) for k, v in originals.items()},
                       changes={k: sha(v) for k, v in changes.items()}, proxies={k: sha(v) for k, v in libraries.items()},
@@ -406,6 +422,10 @@ class Deployment:
                 continue
             if digest(path) != sha(data):
                 raise ValueError("Installed effect changed. Roll back before installing again.")
+        if preset is not None:
+            for name, pin in retro_assets.DXC.items():
+                if digest(self.folder / name) != pin.dll_hash:
+                    raise ValueError("Installed shader compiler changed. Roll back before installing again.")
         if not self.private:
             regular(self.binary / "ReShade.ini")
         for key, pin in record["changes"].items():
@@ -534,6 +554,8 @@ class Deployment:
             print("Native 1280x720 window, FSR and temporal AA off, LOD 0.5, lighting unchanged.")
             print(f"Start with {startup}. Switch between Particles and Foundry (640x360 grid) in ReShade.")
             print(f"Install {PARTICLE_FILE} (SHA-256 {retro_assets.PARTICLES_SHA256}).")
+            for name, pin in retro_assets.DXC.items():
+                print(f"Verify {pin.name} and install {name} (SHA-256 {pin.dll_hash}).")
             print(f"Flat shading: {self.materials or DEFAULT_MATERIALS}. Install {MATERIAL_FILE} (SHA-256 {retro_assets.MATERIALS_SHA256}).")
             for name, pin in self.proxies.items():
                 print(f"Verify {pin.name} and install {name} (SHA-256 {pin.dll_hash}).")

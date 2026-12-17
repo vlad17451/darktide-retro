@@ -1,5 +1,10 @@
 {
   "terrain": {
+    "base_color_reads": [
+      {"result": 457, "texture": 103, "sampler": 4, "uv": [271, 272], "bias": 404, "minimum": 456},
+      {"result": 496, "texture": 119, "sampler": 4, "uv": [317, 318], "bias": 492, "minimum": 495},
+      {"result": 535, "texture": 135, "sampler": 4, "uv": [363, 364], "bias": 531, "minimum": 534}
+    ],
     "sizes": [
       19668,
       14640
@@ -10,6 +15,9 @@
     ]
   },
   "walker": {
+    "base_color_reads": [
+      {"result": 668, "texture": 533, "sampler": 462, "uv": [48, 49], "bias": 664, "minimum": 667}
+    ],
     "sizes": [
       27352,
       31024
@@ -20,6 +28,9 @@
     ]
   },
   "skin": {
+    "base_color_reads": [
+      {"result": 595, "texture": 290, "sampler": 223, "uv": [39, 40], "bias": 591, "minimum": 594}
+    ],
     "sizes": [
       23136,
       27028
@@ -30,6 +41,9 @@
     ]
   },
   "wrap": {
+    "base_color_reads": [
+      {"result": 1194, "texture": 395, "sampler": 255, "uv": [56, 57], "bias": 1190, "minimum": 1193}
+    ],
     "sizes": [
       31392,
       30132

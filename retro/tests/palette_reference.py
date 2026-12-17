@@ -76,6 +76,38 @@ def apply(source, pitch=None, *, exposure=0, contrast=1, shadow_gamma=1):
     return expanded.crop((0, 0, source.width, source.height))
 
 
+def nearest(source):
+    levels = [math.floor(value / 255 * 15 + 0.5) for value in range(256)]
+    with Image.open(LUT) as image:
+        palette = image.convert("RGB").load()
+    table = {}
+    snapped = source.convert("RGB")
+    pixels = snapped.load()
+    for y in range(snapped.height):
+        for x in range(snapped.width):
+            color = pixels[x, y]
+            if color not in table:
+                red, green, blue = (levels[channel] for channel in color)
+                table[color] = palette[blue * 16 + red, green]
+            pixels[x, y] = table[color]
+    return snapped
+
+
+def peak_difference(expected, actual):
+    red, green, blue = ImageChops.difference(expected.convert("RGB"), actual.convert("RGB")).split()
+    return ImageChops.lighter(red, ImageChops.lighter(green, blue))
+
+
+def masked_difference(dithered, snapped, actual):
+    if not dithered.size == snapped.size == actual.size:
+        raise ValueError("Image sizes do not match.")
+    off_dither = peak_difference(dithered, actual)
+    off_both = ImageChops.darker(off_dither, peak_difference(snapped, actual))
+    total = actual.width * actual.height
+    mismatched = total - off_both.histogram()[0]
+    return {"pixels": total, "mismatched": mismatched, "snapped": total - off_dither.histogram()[0] - mismatched}
+
+
 def difference(expected, actual):
     if expected.size != actual.size:
         raise ValueError("Image sizes do not match.")
