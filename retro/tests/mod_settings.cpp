@@ -2,6 +2,8 @@
 #include <cassert>
 #include <string>
 
+static_assert(retro::effect_settings_poll_ms > 0 && retro::effect_settings_poll_ms <= 100);
+
 int main()
 {
     using hud::Mode;
@@ -21,6 +23,7 @@ int main()
                          "\t\tpalette_dither = false\n"
                          "\t\tpixel_effects = true\n"
                          "\t\tpixel_textures = true\n"
+                         "\t\ttransparency_grid = 75\n"
                          "\t\twater_cell = 2\n"
                          "\t}\n"
                          "\tscoreboard = {\n\t\trows = [\n\t\t\t{\n\t\t\t\tname = \"retro\"\n\t\t\t}\n\t\t]\n\t}\n"
@@ -34,6 +37,7 @@ int main()
     assert(settings.facet_everything == true);
     assert(settings.fire_cell == 6u && settings.effect_cell == 12u && settings.water_cell == 2u);
     assert(settings.opacity_floor == 41u);
+    assert(settings.transparency_grid == 75u);
     assert(settings.hud == Mode::palette);
 
     const std::string full(saved);
@@ -59,6 +63,7 @@ int main()
                              "\t\tpalette_dither = true\n"
                              "\t\tpixel_effects = true\n"
                              "\t\tpixel_textures = false\n"
+                             "\t\ttransparency_grid = 0\n"
                              "\t\twater_cell = 2\n"
                              "\t}\n"
                              "}\n";
@@ -66,8 +71,9 @@ int main()
     assert(settings.fire_cell == 2u && settings.effect_cell == 2u && settings.water_cell == 2u);
     assert(settings.opacity_floor == 0u && settings.hud == Mode::clean && settings.facet_everything == true);
     assert(settings.pixel_textures == false && settings.facets == true);
+    assert(settings.transparency_grid == 0u);
     assert(retro::read_mod_settings("mods_settings = { retro = { facets = true } }", settings));
-    assert(settings.found && !settings.pixel_textures);
+    assert(settings.found && !settings.pixel_textures && !settings.transparency_grid);
     assert(retro::read_mod_settings("mods_settings = { retro = { pixel_textures = \"true\" } }", settings));
     assert(!settings.pixel_textures);
 
@@ -86,6 +92,10 @@ int main()
 
     assert(retro::read_mod_settings("mods_settings = { retro = { hud_mode = \"PALETTE\" opacity_floor = 7 } }", settings));
     assert(settings.hud == Mode::palette && settings.opacity_floor == 7u);
+    assert(retro::read_mod_settings("mods_settings = { retro = { transparency_grid = 49.5 } }", settings));
+    assert(settings.transparency_grid == 50u);
+    assert(retro::read_mod_settings("mods_settings = { retro = { transparency_grid = \"50\" } }", settings));
+    assert(settings.found && !settings.transparency_grid);
     assert(retro::read_mod_settings("mods_settings = { retro = { hud_mode = \"pixel\" facets = 1 } }", settings));
     assert(settings.found && !settings.hud && !settings.facets);
 

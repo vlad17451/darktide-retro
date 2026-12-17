@@ -5,10 +5,12 @@
 #include <string_view>
 
 namespace retro {
+inline constexpr unsigned effect_settings_poll_ms = 100;
+
 struct ModSettings {
     bool found = false;
     std::optional<bool> facets, pixel_textures, effects, dither, facet_everything;
-    std::optional<unsigned> fire_cell, effect_cell, water_cell, opacity_floor;
+    std::optional<unsigned> fire_cell, effect_cell, water_cell, opacity_floor, transparency_grid;
     std::optional<hud::Mode> hud;
 };
 
@@ -201,6 +203,8 @@ inline void assign(ModSettings &settings, std::string_view key, std::string_view
         settings.water_cell = sjson::whole(value);
     else if (key == "opacity_floor")
         settings.opacity_floor = sjson::whole(value);
+    else if (key == "transparency_grid")
+        settings.transparency_grid = sjson::whole(value);
     else if (key == "facet_scope") {
         const auto scope = sjson::text(value);
         settings.facet_everything.reset();
@@ -330,8 +334,8 @@ private:
     }
 };
 
-/// Checks the game's settings file at most once per second on a thread-pool thread, so the caller's thread never
-/// touches the file. `tick` and `take` never block and are meant for every presented frame.
+/// Checks the game's settings file at most every `interval_ms` on a thread-pool thread, so the caller's
+/// thread never touches the file. `tick` and `take` never block and are meant for every presented frame.
 class SettingsPoll {
 public:
     ModSettings start()
@@ -341,7 +345,7 @@ public:
         return settings;
     }
 
-    void tick()
+    void tick(ULONGLONG interval_ms = 1000)
     {
         const auto now = GetTickCount64();
         auto due = next_check.load(std::memory_order_relaxed);
@@ -371,8 +375,6 @@ public:
     void stop() { stopped.store(true); }
 
 private:
-    static constexpr ULONGLONG interval_ms = 1000;
-
     SettingsFile file;
     HMODULE module = nullptr;
     std::atomic<ULONGLONG> next_check{0};

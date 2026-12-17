@@ -14,7 +14,7 @@ class ParticleTests(unittest.TestCase):
     @unittest.skipUnless(COMPILER, "C++20 compiler required")
     def test_particle_signatures_and_load_order(self):
         with TemporaryDirectory() as folder:
-            for name in ("particle_signature", "mod_order", "patch_backlog", "quiet_gate", "hud_mode", "mod_settings"):
+            for name in ("particle_signature", "particle_update", "mod_order", "patch_backlog", "quiet_gate", "hud_mode", "mod_settings"):
                 with self.subTest(name=name):
                     target = Path(folder) / name
                     subprocess.run([COMPILER, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", ROOT / "native",

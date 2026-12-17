@@ -60,6 +60,7 @@ inline std::string_view bytes(void *blob)
 using Shader = std::shared_ptr<const std::vector<uint8_t>>;
 using Transform = std::function<std::optional<std::string>(std::string_view)>;
 using Completion = std::function<void(const Shader &)>;
+using StillWanted = std::function<bool()>;
 using Log = void (*)(const char *);
 constexpr uint64_t stall_after_ms = 30000, slow_after_ms = 2000;
 
@@ -99,11 +100,12 @@ public:
     /// Queues the build of the signed shader produced by `transform` from the disassembled IR of `code` and returns at
     /// once. The dedicated worker thread looks the result up in memory and in `dither-cache` under the shader digest
     /// followed by `variant`, builds it with DXC when missing, and then calls `done` with the shader, or with null when
-    /// the transform declines or the build fails. Identical requests in flight share one build. Returns false, and never
-    /// calls `done`, when the patcher is unavailable, stopped or stalled.
-    bool request(const void *code, size_t size, std::string_view variant, Transform transform, Completion done)
+    /// the transform declines, the build fails or all requests expired. Identical requests share one build. Returns
+    /// false, and never calls `done`, when the patcher is unavailable, stopped or stalled.
+    bool request(const void *code, size_t size, std::string_view variant, Transform transform, Completion done,
+                 bool visible = false, StillWanted current = {})
     {
-        return enqueue(code, size, variant, std::move(transform), std::move(done));
+        return enqueue(code, size, variant, std::move(transform), std::move(done), visible, std::move(current));
     }
 
     /// Queues `code` as a finished shader and returns at once. The worker thread calls `done` with a copy of it under
@@ -111,17 +113,17 @@ public:
     /// and never calls `done`, when the patcher is unavailable, stopped or stalled.
     bool defer(const void *code, size_t size, std::string_view variant, Completion done)
     {
-        return enqueue(code, size, variant, nullptr, std::move(done));
+        return enqueue(code, size, variant, nullptr, std::move(done), false, {});
     }
 
-    /// Marks pipeline creation activity. The worker starts no job until none has been marked for 3 s and frames are
-    /// presented again, so level loads keep the CPU and the driver to themselves. Meant for every created pipeline.
+    /// Marks pipeline creation activity. The worker starts no background job until none has been marked for 3 s
+    /// and frames are presented again, so level loads keep the CPU and the driver to themselves.
     void busy() { gate.busy(GetTickCount64()); }
 
     /// Marks a presented frame for the quiet gate and the stall clock. Meant for every presented frame.
     void presented() { gate.presented(GetTickCount64()); }
 
-    /// True when no pipeline was created for 3 s and frames are flowing, the same condition the worker waits for.
+    /// True when no pipeline was created for 3 s and frames are flowing, the condition for background work.
     bool settled() const { return gate.open(GetTickCount64()); }
 
     /// Names the running job once when it has been busy for more than 2 s of presented frames, even if it never
@@ -178,12 +180,23 @@ public:
 
     bool stopped() const { return !state || state->stopping.load(); }
 
+    bool accepting() const
+    {
+        if (stopped() || !TryAcquireSRWLockShared(&state->lock))
+            return false;
+        const bool available = !state->backlog.stalled(gate.clock());
+        ReleaseSRWLockShared(&state->lock);
+        return available;
+    }
+
 private:
-    bool enqueue(const void *code, size_t size, std::string_view variant, Transform transform, Completion done)
+    bool enqueue(const void *code, size_t size, std::string_view variant, Transform transform, Completion done,
+                 bool visible, StillWanted current)
     {
         if (!state || state->stopping.load())
             return false;
-        busy();
+        if (!visible)
+            busy();
         auto key = fingerprint(code, size) + "-" + std::string(variant);
         if (key.size() < 64)
             return false;
@@ -191,11 +204,11 @@ private:
         Work work{std::vector<uint8_t>(data, data + size), std::move(transform)};
         AcquireSRWLockExclusive(&state->lock);
         const auto now = gate.clock();
-        const auto admission = state->backlog.admit(std::move(key), std::move(work), std::move(done), now);
+        const auto admission = state->backlog.admit(std::move(key), std::move(work), {std::move(done), std::move(current)}, now, visible);
         const bool refused = admission == Admission::stalled;
         const auto stall = refused && state->backlog.notice_stall(now) ? state->backlog.stalled_key() : std::string();
         const bool running = !refused && state->launch();
-        if (admission == Admission::queued)
+        if (admission == Admission::queued || visible)
             WakeConditionVariable(&state->wake);
         ReleaseSRWLockExclusive(&state->lock);
         if (!stall.empty())
@@ -209,7 +222,11 @@ private:
         std::vector<uint8_t> code;
         Transform transform;
     };
-    using Queue = Backlog<Work, Completion>;
+    struct Waiter {
+        Completion done;
+        StillWanted current;
+    };
+    using Queue = Backlog<Work, Waiter>;
     using Admission = Queue::Admission;
 
     struct State {
@@ -274,25 +291,31 @@ private:
                     ReleaseSRWLockExclusive(&state.lock);
                     break;
                 }
-                if (const auto wait = state.gate->wait(GetTickCount64())) {
+                if (const auto wait = state.gate->wait(GetTickCount64(), state.backlog.visible_pending())) {
                     SleepConditionVariableSRW(&state.wake, &state.lock, static_cast<DWORD>(wait), 0);
                     ReleaseSRWLockExclusive(&state.lock);
                     continue;
                 }
                 auto &job = *state.backlog.start(state.gate->clock());
-                const auto key = job.key;
-                const auto work = std::move(job.payload);
-                ReleaseSRWLockExclusive(&state.lock);
-                const auto started_at = GetTickCount64();
-                const auto shader = work.transform ? state.produce(key, work, tools) : std::make_shared<const std::vector<uint8_t>>(work.code);
-                state.time(key, GetTickCount64() - started_at);
-                AcquireSRWLockExclusive(&state.lock);
+                const bool needed = std::any_of(job.waiters.begin(), job.waiters.end(), [](const Waiter &waiter) {
+                    return !waiter.current || waiter.current();
+                });
+                Shader shader;
+                if (needed) {
+                    const auto key = job.key;
+                    const auto work = std::move(job.payload);
+                    ReleaseSRWLockExclusive(&state.lock);
+                    const auto started_at = GetTickCount64();
+                    shader = work.transform ? state.produce(key, work, tools) : std::make_shared<const std::vector<uint8_t>>(work.code);
+                    state.time(key, GetTickCount64() - started_at);
+                    AcquireSRWLockExclusive(&state.lock);
+                }
                 const auto waiters = state.backlog.finish();
                 ReleaseSRWLockExclusive(&state.lock);
                 for (const auto &waiter : waiters) {
                     if (state.stopping.load())
                         break;
-                    waiter(shader);
+                    waiter.done(shader);
                 }
                 AcquireSRWLockExclusive(&state.lock);
                 state.backlog.settle();

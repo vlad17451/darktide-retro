@@ -37,11 +37,11 @@ public:
         return now >= oldest && now - oldest <= flowing_window_ms;
     }
 
-    /// Returns how long to wait before background work may start, or 0 when it may start now.
-    uint64_t wait(uint64_t now) const
+    /// Returns how long to wait before work may start, or 0 when it may start now.
+    uint64_t wait(uint64_t now, bool visible = false) const
     {
         const auto quiet_at = activity.load(std::memory_order_relaxed) + quiet_after_ms;
-        if (now < quiet_at)
+        if (!visible && now < quiet_at)
             return quiet_at - now;
         return flowing(now) ? 0 : flowing_poll_ms;
     }

@@ -14,12 +14,15 @@ int main()
 
     gate.busy(10100);
     assert(gate.wait(10100) == 3000 && gate.wait(12100) == 1000 && !gate.open(13099));
+    assert(gate.wait(10100, true) == 0 && !gate.open(10100));
+    assert(gate.wait(12100, true) == flowing_poll_ms);
     assert(gate.wait(13100) == flowing_poll_ms);
 
     gate.busy(20000);
     gate.presented(27000);
     assert(gate.clock() == 48);
     assert(!gate.flowing(27000) && !gate.open(27000));
+    assert(gate.wait(27000, true) == flowing_poll_ms);
     for (uint64_t now = 27016; now <= 27048; now += 16)
         gate.presented(now);
     assert(gate.flowing(27100) && gate.open(27100) && gate.clock() == 96);

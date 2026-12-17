@@ -31,10 +31,10 @@ MATERIAL_PROFILES = {
     "on": "d6bb6b6321694a0951108d8b7a0a958b407d56c54e58a957bca564dc093b43af",
 }
 NATIVE_PROFILES = {
-    ("particles", "on"): "b42ae19db1545bed320174db8c5d4f821172dedc7bdad085ffebae9957c34415",
-    ("particles", "off"): "09f490e1acd4c03c6d965c3118a97e0be1fa75e85c949cbb5d88ec89791038ff",
-    ("foundry", "on"): "02ff1decd58ed45ae96c83c326fd9b92150c91a59a8a90d3e149aa770e012fba",
-    ("foundry", "off"): "006ef825d43be8298c9d0b8d1f515e4fe6dbeab1c6c61fabf105b2f64e2dc78d",
+    ("particles", "on"): "8b59145ad1631549e13613919909c80cb8a4c7539936081289bab69c5ccc8ffa",
+    ("particles", "off"): "e236bf9581d382f909e4ea20b376310c2bf2935d8f622a02f7e95e3b28816152",
+    ("foundry", "on"): "64109bd8c328b54d376230289ac9aef07f6275275078e6e2c5d317be23865e5e",
+    ("foundry", "off"): "dfdb2a0c7fb548e46538c59674a9ef401e414443987dfd3cf2d63357ad416dae",
 }
 MATERIAL_FILE = "Addons/Materials.addon64"
 PARTICLE_FILE = "Addons/Particles.addon64"
@@ -46,9 +46,13 @@ MOD_OPTIONS_LAUNCHERS = {
     "linux": "5dc4502cbcbaf30455af88e4aeed0a544996e278595ca76e439e154e3bc77ac8",
     "windows": "7bfc854eb09a2aa354e9fefa08fd735a464450dfb30dea22a862df06bb10c580",
 }
-CURRENT_LAUNCHERS = {
+PIXEL_TEXTURE_LAUNCHERS = {
     "linux": "dcf1e0b5939655eb21c182559bddf8fa7fa80dda2fbf268a51de22440e0ac5cf",
     "windows": "ebe2b3c2c47afb7241eb37bf2e56031dbc572f08737178343b81896e4fb546d8",
+}
+CURRENT_LAUNCHERS = {
+    "linux": "9c4e156214b46024781c2e9ee970cde0612015002af50d3c1728472007b8c9ea",
+    "windows": "5c7ef19b13735819f651bdff9bcf77be12ed3434b5f7bd4c9eaf524841522273",
 }
 FIRST_PARTICLES = {
     "linux": "0d4e3720a7cb180efbf3a4efad25a2fe5b0aa46ac46f630a42e53c37ddf1c6bd",
@@ -188,7 +192,8 @@ def supported_launcher(platform, installed):
     if pin == CURRENT_LAUNCHERS[platform]:
         return installed
     source = RELEASE / LAUNCHERS[platform]
-    previous = (LEGACY, FIRST_FOUNDRY, FLAT_SURFACES, FOUNDRY_GUARD, FIRST_PARTICLES, MOD_OPTIONS_LAUNCHERS)
+    previous = (LEGACY, FIRST_FOUNDRY, FLAT_SURFACES, FOUNDRY_GUARD, FIRST_PARTICLES, MOD_OPTIONS_LAUNCHERS,
+                PIXEL_TEXTURE_LAUNCHERS)
     if pin == FACET_LAUNCHERS[platform]:
         candidate = extend_profiles(platform, installed)
     elif pin in (version[platform] for version in previous) and source.is_file():

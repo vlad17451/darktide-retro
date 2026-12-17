@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -17,13 +18,14 @@ public:
         std::string key;
         Payload payload;
         std::vector<Waiter> waiters;
+        bool visible;
     };
 
     explicit Backlog(uint64_t stall_after_ms) : stall_after(stall_after_ms) {}
 
     /// Queues `payload` under `key`, or adds `waiter` to the job already waiting or running under the same key. Refuses
     /// every request while the running job has been busy for longer than the stall limit.
-    Admission admit(std::string key, Payload payload, Waiter waiter, uint64_t now)
+    Admission admit(std::string key, Payload payload, Waiter waiter, uint64_t now, bool visible = false)
     {
         if (stalled(now))
             return Admission::stalled;
@@ -31,20 +33,30 @@ public:
             active->waiters.push_back(std::move(waiter));
             return Admission::joined;
         }
-        for (auto &job : waiting) {
-            if (job.key != key)
+        for (auto job = waiting.begin(); job != waiting.end(); ++job) {
+            if (job->key != key)
                 continue;
-            job.waiters.push_back(std::move(waiter));
+            job->waiters.push_back(std::move(waiter));
+            if (visible) {
+                job->visible = true;
+                std::rotate(waiting.begin(), job, job + 1);
+            }
             return Admission::joined;
         }
-        waiting.push_back({std::move(key), std::move(payload), {}});
-        waiting.back().waiters.push_back(std::move(waiter));
+        Job job{std::move(key), std::move(payload), {}, visible};
+        job.waiters.push_back(std::move(waiter));
+        if (visible)
+            waiting.push_front(std::move(job));
+        else
+            waiting.push_back(std::move(job));
         return Admission::queued;
     }
 
     bool idle() const { return waiting.empty(); }
 
-    /// Moves the oldest waiting job into the running slot and starts its stall clock.
+    bool visible_pending() const { return !waiting.empty() && waiting.front().visible; }
+
+    /// Moves the next waiting job into the running slot and starts its stall clock.
     Job *start(uint64_t now)
     {
         if (waiting.empty() || busy)

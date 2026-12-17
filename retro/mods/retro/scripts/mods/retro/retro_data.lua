@@ -50,6 +50,13 @@ return {
 				decimals_number = 0,
 			},
 			{
+				setting_id = "transparency_grid",
+				type = "numeric",
+				default_value = 50,
+				range = {0, 100},
+				decimals_number = 0,
+			},
+			{
 				setting_id = "palette_dither",
 				type = "checkbox",
 				default_value = true,

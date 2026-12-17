@@ -165,6 +165,7 @@ inline void common_block(std::vector<std::string> &lines, size_t position)
 }
 
 constexpr unsigned floor_limit = 90;
+constexpr unsigned full_grid = 100;
 
 inline std::string percent_literal(unsigned percent)
 {
@@ -174,8 +175,10 @@ inline std::string percent_literal(unsigned percent)
 }
 
 inline std::array<std::string, 4> mode_block(std::vector<std::string> &lines, Mode mode,
-                                             const std::array<std::string, 4> &values, unsigned floor = 0)
+                                             const std::array<std::string, 4> &values, unsigned floor, unsigned grid)
 {
+    if (!floor && !grid)
+        return values;
     const std::string zero = "0.000000e+00";
     for (int index = 0; index < 3; ++index) {
         const auto i = std::to_string(index);
@@ -190,28 +193,54 @@ inline std::array<std::string, 4> mode_block(std::vector<std::string> &lines, Mo
     else
         lines.emplace_back("%rd.cover = fadd fast float %rd.glow, 0.000000e+00");
     if (floor) {
-        lines.emplace_back("%rd.lit = fcmp fast ogt float %rd.cover, %rd.t");
+        if (grid)
+            lines.emplace_back("%rd.lit = fcmp fast ogt float %rd.cover, %rd.t");
         lines.emplace_back("%rd.pc = fmul fast float %rd.cover, 1.000000e+02");
         lines.push_back("%rd.dense = fcmp fast oge float %rd.pc, " + percent_literal(floor));
-        lines.emplace_back("%rd.on = and i1 %rd.lit, %rd.dense");
+        if (grid)
+            lines.emplace_back("%rd.on = and i1 %rd.lit, %rd.dense");
     } else {
         lines.emplace_back("%rd.on = fcmp fast ogt float %rd.cover, %rd.t");
     }
-    lines.emplace_back("%rd.gain = fdiv fast float 1.000000e+00, %rd.cover");
-    std::array<std::string, 4> results;
+    const unsigned channels = mode == Mode::premultiplied ? 4 : 3;
+    auto smooth = values;
+    if (floor && grid < full_grid)
+        for (unsigned index = 0; index < channels; ++index) {
+            const auto i = std::to_string(index);
+            lines.push_back("%rd.mix.s" + i + " = select i1 %rd.dense, float " + values[index] + ", float " + zero);
+            smooth[index] = "%rd.mix.s" + i;
+        }
+    if (!grid)
+        return smooth;
+    if (grid == full_grid) {
+        lines.emplace_back("%rd.gain = fdiv fast float 1.000000e+00, %rd.cover");
+    } else {
+        lines.emplace_back("%rd.divisor = select i1 %rd.on, float %rd.cover, float 1.000000e+00");
+        lines.emplace_back("%rd.gain = fdiv fast float 1.000000e+00, %rd.divisor");
+    }
+    auto results = values;
     for (int index = 0; index < 3; ++index) {
         const auto i = std::to_string(index);
         lines.push_back("%rd.g" + i + " = fmul fast float %rd.l" + i + ", %rd.gain");
         lines.push_back("%rd.o" + i + " = select i1 %rd.on, float %rd.g" + i + ", float " + zero);
         results[index] = "%rd.o" + i;
     }
-    if (mode == Mode::additive) {
-        results[3] = values[3];
-        return results;
+    if (mode == Mode::premultiplied) {
+        lines.push_back("%rd.a = fmul fast float " + values[3] + ", %rd.gain");
+        lines.push_back("%rd.o3 = select i1 %rd.on, float %rd.a, float " + zero);
+        results[3] = "%rd.o3";
     }
-    lines.push_back("%rd.a = fmul fast float " + values[3] + ", %rd.gain");
-    lines.push_back("%rd.o3 = select i1 %rd.on, float %rd.a, float " + zero);
-    results[3] = "%rd.o3";
+    if (grid == full_grid)
+        return results;
+    const auto kept = percent_literal(full_grid - grid), weight = percent_literal(grid);
+    for (unsigned index = 0; index < channels; ++index) {
+        const auto i = std::to_string(index);
+        lines.push_back("%rd.mix.k" + i + " = fmul fast float " + smooth[index] + ", " + kept);
+        lines.push_back("%rd.mix.d" + i + " = fmul fast float " + results[index] + ", " + weight);
+        lines.push_back("%rd.mix.t" + i + " = fadd fast float %rd.mix.k" + i + ", %rd.mix.d" + i);
+        lines.push_back("%rd.mix.o" + i + " = fdiv fast float %rd.mix.t" + i + ", " + percent_literal(full_grid));
+        results[index] = "%rd.mix.o" + i;
+    }
     return results;
 }
 
@@ -697,19 +726,22 @@ inline unsigned patch_cell(unsigned cell, unsigned rate)
     return cell == rate ? shading_block : cell;
 }
 
-inline std::string variant(Mode mode, unsigned cell, unsigned rate, unsigned floor = 0)
+inline std::string variant(Mode mode, unsigned cell, unsigned rate, unsigned floor = 0, unsigned grid = full_grid)
 {
     std::string blend = mode == Mode::additive ? "add" : "pre";
     if (floor)
         blend += "-f" + std::to_string(floor);
+    if (grid != full_grid)
+        blend += "-g" + std::to_string(grid);
     if (patch_cell(cell, rate) == shading_block)
         return blend + "-screen-door-1";
     return blend + "-c" + std::to_string(cell) + "-screen-door-2";
 }
 
-inline std::optional<std::string> patch(std::string_view text, Mode mode, unsigned cell = shading_block, unsigned floor = 0)
+inline std::optional<std::string> patch(std::string_view text, Mode mode, unsigned cell = shading_block, unsigned floor = 0,
+                                        unsigned grid = full_grid)
 {
-    if (floor > floor_limit)
+    if (floor > floor_limit || grid > full_grid)
         return std::nullopt;
     if (cell != shading_block && (cell < smallest_cell || cell > largest_cell))
         return std::nullopt;
@@ -729,8 +761,10 @@ inline std::optional<std::string> patch(std::string_view text, Mode mode, unsign
         return std::nullopt;
     std::vector<std::string> block;
     std::string snapped;
+    const bool ranked = grid != 0;
     if (cell == shading_block) {
-        common_block(block, position);
+        if (ranked)
+            common_block(block, position);
     } else {
         auto result = snap(text, inputs, position, cell);
         if (!result)
@@ -740,7 +774,8 @@ inline std::optional<std::string> patch(std::string_view text, Mode mode, unsign
         stores = colour_stores(text, duplicate);
         if (!stores)
             return std::nullopt;
-        rank_block(block);
+        if (ranked)
+            rank_block(block);
     }
     std::array<std::string, 4> values;
     size_t first = text.size();
@@ -748,7 +783,7 @@ inline std::optional<std::string> patch(std::string_view text, Mode mode, unsign
         values[channel] = std::string((*stores)[channel].value);
         first = std::min(first, (*stores)[channel].start);
     }
-    const auto results = mode_block(block, mode, values, floor);
+    const auto results = mode_block(block, mode, values, floor, grid);
     std::string output;
     output.reserve(text.size() + 8192);
     size_t cursor = 0;
@@ -781,7 +816,8 @@ inline std::optional<std::string> patch(std::string_view text, Mode mode, unsign
         {"@dx.op.loadInput.f32", "declare float @dx.op.loadInput.f32(i32, i32, i32, i8, i32) #0"},
     }};
     for (const auto &[name, declaration] : declarations) {
-        if (output.find("declare float " + std::string(name) + "(") != std::string::npos)
+        const bool declared = output.find("declare float " + std::string(name) + "(") != std::string::npos;
+        if (declared || output.find(std::string(name) + "(i32 ") == std::string::npos)
             continue;
         const auto anchor = output.find("\nattributes #0");
         if (anchor != std::string::npos)

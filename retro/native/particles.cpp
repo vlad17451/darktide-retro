@@ -1,4 +1,5 @@
 #include "particle_signature.hpp"
+#include "particle_update.hpp"
 #include <d3d12.h>
 #include <reshade.hpp>
 #include "mod_order.hpp"
@@ -35,6 +36,28 @@ alignas(8) constexpr uint8_t target_key[16] = {0x5e, 0x27, 0xc1, 0x93, 0x0f, 0x6
                                              0x91, 0x38, 0x7c, 0xe4, 0x16, 0xb0, 0x53, 0xa9};
 constexpr uint64_t hidden_flag = 1, gui_flag = 2;
 
+enum class Kind { effect, fire, water };
+using particles::Pattern;
+particles::Control controls[3];
+
+particles::Control &control(Kind kind)
+{
+    return controls[static_cast<unsigned>(kind)];
+}
+
+unsigned cell_for(Kind kind)
+{
+    return control(kind).get().cell;
+}
+
+struct Recipe : retro::PipelineRecipe {
+    bool additive = false, large_rates = false;
+    Kind kind = Kind::effect;
+    particles::Usage usage;
+
+    bool wants(Pattern pattern) const { return usage.current(pattern) && control(kind).get() == pattern; }
+};
+
 struct Pipeline {
     api::device *device;
     uint64_t handle;
@@ -42,14 +65,10 @@ struct Pipeline {
     api::pipeline alternate;
     bool hidden;
     bool gui = false;
-};
-
-enum class Kind { effect, fire, water };
-
-struct Recipe : retro::PipelineRecipe {
-    bool additive = false, large_rates = false;
+    std::shared_ptr<Recipe> recipe{};
+    Pattern applied{};
     Kind kind = Kind::effect;
-    std::atomic<unsigned> shape{0};
+    bool large_rates = false;
 };
 
 struct Retired {
@@ -63,6 +82,8 @@ struct Binding {
     api::pipeline alternate = {};
     bool hidden = false;
     bool gui = false;
+    Pattern applied{};
+    Kind kind = Kind::effect;
 };
 
 struct Bucket {
@@ -81,13 +102,14 @@ SRWLOCK rejected_lock = SRWLOCK_INIT;
 std::vector<uint64_t> rejected;
 constexpr char settings_section[] = "RetroEffects";
 constexpr unsigned default_fire_cell = 4, default_effect_cell = 8, default_water_cell = 8, default_opacity_floor = 25, retire_after_frames = 8;
+constexpr unsigned default_transparency_grid = 50;
 constexpr ULONGLONG summary_interval_ms = 60000;
-std::atomic<unsigned> fire_cell{default_fire_cell}, effect_cell{default_effect_cell}, water_cell{default_water_cell};
-std::atomic<unsigned> opacity_floor{default_opacity_floor};
 struct Cells {
-    unsigned fire, effect, water, floor;
+    unsigned fire, effect, water, floor, grid;
 };
-Cells ini_cells{default_fire_cell, default_effect_cell, default_water_cell, default_opacity_floor};
+Cells ini_cells{};
+std::atomic<bool> refresh_pending{false};
+thread_local bool creating_alternate = false;
 enum class Technique : uint8_t { as_preset, enabled, disabled };
 std::atomic<bool> pixel_effects{true};
 std::atomic<Technique> palette_dither{Technique::as_preset};
@@ -314,13 +336,6 @@ void report_rejected(api::format format, const api::blend_desc &blend, const api
     reshade::log::message(reshade::log::level::info, row);
 }
 
-unsigned cell_for(Kind kind)
-{
-    if (kind == Kind::water)
-        return water_cell.load();
-    return kind == Kind::fire ? fire_cell.load() : effect_cell.load();
-}
-
 D3D12_SHADING_RATE native_rate(unsigned size)
 {
     if (size == 4)
@@ -354,19 +369,20 @@ bool recorded(const std::shared_ptr<Recipe> &recipe)
     return found;
 }
 
-bool swap_alternate(const std::shared_ptr<Recipe> &recipe, api::pipeline alternate, D3D12_SHADING_RATE rate)
+bool swap_alternate(const std::shared_ptr<Recipe> &recipe, api::pipeline alternate, unsigned rate, Pattern pattern)
 {
     auto &slot = bucket(recipe->handle);
     api::pipeline previous = {};
     bool found = false;
     AcquireSRWLockShared(&recipes_lock);
-    const bool remembered = std::find(recipes.begin(), recipes.end(), recipe) != recipes.end();
     AcquireSRWLockExclusive(&slot.mutex);
     for (auto &entry : slot.pipelines)
-        if (remembered && entry.device == recipe->device && entry.handle == recipe->handle && !entry.hidden) {
+        if (entry.recipe == recipe && recipe->wants(pattern)) {
             previous = entry.alternate;
             entry.alternate = alternate;
-            entry.rate = rate;
+            entry.rate = native_rate(rate);
+            const bool complete = alternate.handle || !pattern.needs_shader(rate);
+            entry.applied = complete ? pattern : Pattern{};
             found = true;
         }
     ReleaseSRWLockExclusive(&slot.mutex);
@@ -391,23 +407,27 @@ void settle_rebuild(bool swapped)
     const bool last = --rebuilds_waiting == 0;
     if (!last)
         return;
-    char row[128];
-    std::snprintf(row, sizeof(row), "retro_dither rebuilt fire_cell=%u effect_cell=%u water_cell=%u pipelines=%u",
-                  fire_cell.load(), effect_cell.load(), water_cell.load(), rebuilds_swapped.exchange(0));
+    const auto count = rebuilds_swapped.exchange(0);
+    if (!count)
+        return;
+    char row[64];
+    std::snprintf(row, sizeof(row), "retro_dither rebuilt pipelines=%u", count);
     log_info(row);
 }
 
-bool install(const std::shared_ptr<Recipe> &recipe, unsigned rate, const dxc::Shader &patched)
+bool install(const std::shared_ptr<Recipe> &recipe, Pattern pattern, unsigned rate, const dxc::Shader &patched)
 {
     if (!recorded(recipe))
         return false;
     api::pipeline alternate = {};
-    if (patched)
+    if (patched) {
+        creating_alternate = true;
         alternate = recipe->create(patched->data(), patched->size());
-    if (patched && !alternate.handle)
-        reshade::log::message(reshade::log::level::error, "Dithered particle pipeline creation failed");
-    const bool swapped = swap_alternate(recipe, alternate, native_rate(rate));
-    if (!swapped)
+        creating_alternate = false;
+        if (!alternate.handle)
+            reshade::log::message(reshade::log::level::error, "Dithered particle pipeline creation failed");
+    }
+    if (!swap_alternate(recipe, alternate, rate, pattern))
         return false;
     if (!alternate.handle)
         ++undithered;
@@ -416,72 +436,87 @@ bool install(const std::shared_ptr<Recipe> &recipe, unsigned rate, const dxc::Sh
     return true;
 }
 
-unsigned shape_of(unsigned cell, unsigned floor)
-{
-    return cell | floor << 8;
-}
-
-unsigned floor_for(Kind kind)
-{
-    return kind == Kind::water ? 0 : opacity_floor.load();
-}
-
-void publish_screen_door(const std::shared_ptr<Recipe> &recipe, unsigned shape, unsigned rate, const dxc::Shader &patched,
-                         bool rebuild)
+void publish_screen_door(const std::shared_ptr<Recipe> &recipe, Pattern pattern, unsigned rate, const dxc::Shader &patched,
+                         bool visible)
 {
     AcquireSRWLockShared(&device_lock);
-    const bool current = shape == recipe->shape.load() && !patcher.stopped();
-    const bool swapped = current && install(recipe, rate, patched);
+    const bool swapped = !patcher.stopped() && recipe->wants(pattern) && install(recipe, pattern, rate, patched);
     ReleaseSRWLockShared(&device_lock);
-    if (rebuild)
+    if (visible)
         settle_rebuild(swapped);
 }
 
-void request_screen_door(const std::shared_ptr<Recipe> &recipe, unsigned cell, unsigned floor, bool rebuild)
+void request_screen_door(const std::shared_ptr<Recipe> &recipe, Pattern pattern, bool visible)
 {
-    const auto shape = shape_of(cell, floor);
-    const auto rate = dither::shading_rate(cell, recipe->large_rates);
-    const auto mode = recipe->additive ? dither::Mode::additive : dither::Mode::premultiplied;
-    const auto patch_cell = dither::patch_cell(cell, rate);
-    const auto &shader = recipe->pixel_shader();
-    if (rebuild)
+    const auto rate = dither::shading_rate(pattern.cell, recipe->large_rates);
+    if (visible)
         ++rebuilds_waiting;
+    if (!pattern.needs_shader(rate)) {
+        publish_screen_door(recipe, pattern, rate, {}, visible);
+        return;
+    }
+    const auto mode = recipe->additive ? dither::Mode::additive : dither::Mode::premultiplied;
+    const auto patch_cell = dither::patch_cell(pattern.cell, rate);
+    const auto &shader = recipe->pixel_shader();
     const bool queued = patcher.request(
-        shader.code, shader.code_size, dither::variant(mode, cell, rate, floor),
-        [=](std::string_view text) { return dither::patch(text, mode, patch_cell, floor); },
-        [=](const dxc::Shader &patched) { publish_screen_door(recipe, shape, rate, patched, rebuild); });
+        shader.code, shader.code_size, dither::variant(mode, pattern.cell, rate, pattern.floor, pattern.grid),
+        [=](std::string_view text) { return dither::patch(text, mode, patch_cell, pattern.floor, pattern.grid); },
+        [=](const dxc::Shader &patched) { publish_screen_door(recipe, pattern, rate, patched, visible); },
+        visible, [=] { return recipe->wants(pattern); });
     if (queued)
         return;
+    recipe->usage.cancel(pattern);
     ++undithered;
-    if (rebuild)
+    if (visible)
         settle_rebuild(false);
 }
 
-void refresh(const std::shared_ptr<Recipe> &recipe, bool rebuild)
+void refresh_visible()
 {
-    const auto cell = cell_for(recipe->kind), floor = floor_for(recipe->kind);
-    const auto shape = shape_of(cell, floor);
-    if (recipe->shape.exchange(shape) != shape)
-        request_screen_door(recipe, cell, floor, rebuild);
-}
-
-void rebuild_all()
-{
-    ++rebuilds_waiting;
+    if (!pixel_effects.load() || !refresh_pending.exchange(false))
+        return;
+    if (!patcher.accepting()) {
+        refresh_pending.store(!patcher.stopped());
+        return;
+    }
+    const auto frame = frames.load();
+    std::vector<std::pair<std::shared_ptr<Recipe>, Pattern>> pending;
     AcquireSRWLockShared(&recipes_lock);
-    const auto pending = recipes;
+    for (const auto &recipe : recipes) {
+        if (!recipe->usage.recent(frame))
+            continue;
+        const auto pattern = control(recipe->kind).get();
+        if (recipe->usage.request(pattern))
+            pending.emplace_back(recipe, pattern);
+    }
     ReleaseSRWLockShared(&recipes_lock);
-    for (const auto &recipe : pending)
-        refresh(recipe, true);
+    if (pending.empty())
+        return;
+    ++rebuilds_waiting;
+    for (const auto &[recipe, pattern] : pending)
+        request_screen_door(recipe, pattern, true);
     settle_rebuild(false);
 }
 
 void log_cells(const char *event)
 {
-    char row[160];
-    std::snprintf(row, sizeof(row), "retro_dither %s fire_cell=%u effect_cell=%u water_cell=%u opacity_floor=%u", event,
-                  fire_cell.load(), effect_cell.load(), water_cell.load(), opacity_floor.load());
-    reshade::log::message(reshade::log::level::info, row);
+    const auto effect = control(Kind::effect).get();
+    char row[192];
+    std::snprintf(row, sizeof(row),
+                  "retro_dither %s fire_cell=%u effect_cell=%u water_cell=%u opacity_floor=%u transparency_grid=%u",
+                  event, cell_for(Kind::fire), unsigned(effect.cell), cell_for(Kind::water), unsigned(effect.floor), unsigned(effect.grid));
+    log_info(row);
+}
+
+void report_bind(Kind kind, Pattern pattern)
+{
+    if (!control(kind).first_bind(pattern))
+        return;
+    const auto name = kind == Kind::fire ? "fire" : kind == Kind::water ? "water" : "effect";
+    char row[192];
+    std::snprintf(row, sizeof(row), "retro_dither applied kind=%s cell=%u opacity_floor=%u transparency_grid=%u first_bind_ms=%lu",
+                  name, unsigned(pattern.cell), unsigned(pattern.floor), unsigned(pattern.grid), GetTickCount() - pattern.since);
+    log_info(row);
 }
 
 unsigned configured_cell(const char *key, unsigned fallback)
@@ -492,12 +527,12 @@ unsigned configured_cell(const char *key, unsigned fallback)
     return dither::clamped_cell(value);
 }
 
-unsigned configured_floor()
+unsigned configured_percent(const char *key, unsigned fallback, unsigned limit)
 {
-    int value = int(default_opacity_floor);
-    if (!reshade::get_config_value(nullptr, settings_section, "OpacityFloor", value))
-        reshade::set_config_value(nullptr, settings_section, "OpacityFloor", value);
-    return unsigned(std::clamp(value, 0, int(dither::floor_limit)));
+    int value = int(fallback);
+    if (!reshade::get_config_value(nullptr, settings_section, key, value))
+        reshade::set_config_value(nullptr, settings_section, key, value);
+    return unsigned(std::clamp(value, 0, int(limit)));
 }
 
 const char *technique_name(Technique technique)
@@ -521,36 +556,39 @@ void apply_settings(const retro::ModSettings &settings, bool live)
     const auto effect = settings.effect_cell ? dither::clamped_cell(*settings.effect_cell) : ini_cells.effect;
     const auto water = settings.water_cell ? dither::clamped_cell(*settings.water_cell) : ini_cells.water;
     const auto floor = settings.opacity_floor ? std::min(*settings.opacity_floor, dither::floor_limit) : ini_cells.floor;
+    const auto grid = std::min(settings.transparency_grid.value_or(ini_cells.grid), dither::full_grid);
     const auto technique = !settings.dither ? Technique::as_preset : *settings.dither ? Technique::enabled : Technique::disabled;
     const bool effects = settings.effects.value_or(true);
     const bool effects_changed = pixel_effects.exchange(effects) != effects;
     const bool technique_changed = palette_dither.exchange(technique) != technique;
     if (!live || effects_changed || technique_changed)
         log_settings(live ? "changed" : "configured", settings.found);
-    const bool cells_kept = fire == fire_cell.load() && effect == effect_cell.load() && water == water_cell.load();
-    if (live && cells_kept && floor == opacity_floor.load())
-        return;
-    fire_cell.store(fire);
-    effect_cell.store(effect);
-    water_cell.store(water);
-    opacity_floor.store(floor);
-    if (!live)
+    const auto now = live ? std::max(1ul, GetTickCount()) : 0;
+    AcquireSRWLockExclusive(&recipes_lock);
+    const bool fire_changed = control(Kind::fire).change(fire, floor, grid, now);
+    const bool effect_changed = control(Kind::effect).change(effect, floor, grid, now);
+    const bool water_changed = control(Kind::water).change(water, 0, grid, now);
+    ReleaseSRWLockExclusive(&recipes_lock);
+    if (!live || !(fire_changed || effect_changed || water_changed))
         return;
     log_cells("cells");
-    rebuild_all();
+    refresh_pending.store(true);
 }
 
 void poll_settings()
 {
-    mod_settings.tick();
+    mod_settings.tick(retro::effect_settings_poll_ms);
     retro::ModSettings settings;
     if (mod_settings.take(settings))
         apply_settings(settings, true);
+    refresh_visible();
 }
 
 void initialized(api::device *device, api::pipeline_layout layout, uint32_t count, const api::pipeline_subobject *items,
                  api::pipeline pipeline)
 {
+    if (creating_alternate)
+        return;
     patcher.busy();
     if (!pipeline.handle || !items || device->get_api() != api::device_api::d3d12)
         return;
@@ -620,20 +658,20 @@ void initialized(api::device *device, api::pipeline_layout layout, uint32_t coun
     const bool large_rates = caps.AdditionalShadingRatesSupported;
     const bool additive = blend->dest_color_blend_factor[0] == api::blend_factor::one;
     const bool straight = blend->source_color_blend_factor[0] == api::blend_factor::source_alpha;
-    const auto rate = dither::shading_rate(cell_for(kind), large_rates);
+    const auto pattern = control(kind).get();
+    const auto rate = dither::shading_rate(pattern.cell, large_rates);
+    const auto recipe = straight ? nullptr : remember_recipe(device, pipeline.handle, layout, count, items, pixel, additive, kind, large_rates);
+    const bool warm_up = recipe && !pattern.edited_within(GetTickCount(), dxc::quiet_after_ms);
+    if (warm_up)
+        recipe->usage.request(pattern);
     AcquireSRWLockExclusive(&slot.mutex);
-    slot.pipelines.push_back({device, pipeline.handle, native_rate(rate), {}, false});
+    slot.pipelines.push_back({device, pipeline.handle, native_rate(rate), {}, false, false, recipe, {}, kind, large_rates});
     slot.used.store(true, std::memory_order_release);
     ReleaseSRWLockExclusive(&slot.mutex);
     ++(water ? waters : sprite ? matched : effects);
-    if (straight) {
-        ++undithered;
-        return;
-    }
-    const auto recipe = remember_recipe(device, pipeline.handle, layout, count, items, pixel, additive, kind, large_rates);
-    if (recipe)
-        refresh(recipe, false);
-    else if (patcher_ready)
+    if (warm_up)
+        request_screen_door(recipe, pattern, false);
+    else if (!recipe && (straight || patcher_ready))
         ++undithered;
 }
 
@@ -1184,7 +1222,7 @@ hud::Mode configured_hud()
     return mode;
 }
 
-Binding lookup(api::command_list *commands, api::pipeline pipeline)
+Binding lookup(api::command_list *commands, api::pipeline pipeline, bool binds_whole_pipeline)
 {
     auto &slot = bucket(pipeline.handle);
     if (!slot.used.load(std::memory_order_acquire))
@@ -1193,13 +1231,28 @@ Binding lookup(api::command_list *commands, api::pipeline pipeline)
     if (!device || commands->get_device() != device)
         return {};
     Binding binding;
+    const bool enabled = pixel_effects.load(std::memory_order_relaxed);
     AcquireSRWLockShared(&slot.mutex);
-    for (const auto &entry : slot.pipelines)
-        if (entry.device == device && entry.handle == pipeline.handle)
-            binding = {entry.rate, entry.alternate, entry.hidden, entry.gui};
+    for (const auto &entry : slot.pipelines) {
+        if (entry.device != device || entry.handle != pipeline.handle)
+            continue;
+        binding.gui = entry.gui;
+        if (!enabled)
+            break;
+        binding = {entry.rate, entry.alternate, entry.hidden, entry.gui, entry.applied, entry.kind};
+        if (entry.hidden || entry.gui)
+            break;
+        const auto target = control(entry.kind).get();
+        if (!entry.recipe)
+            binding.rate = native_rate(dither::shading_rate(target.cell, entry.large_rates));
+        else if (binds_whole_pipeline) {
+            entry.recipe->usage.mark_bound(frames.load(std::memory_order_relaxed));
+            if (!entry.recipe->usage.current(target))
+                refresh_pending.store(true, std::memory_order_relaxed);
+        }
+        break;
+    }
     ReleaseSRWLockShared(&slot.mutex);
-    if (!pixel_effects.load(std::memory_order_relaxed))
-        return {D3D12_SHADING_RATE_1X1, {}, false, binding.gui};
     return binding;
 }
 
@@ -1235,14 +1288,16 @@ void apply(api::command_list *commands, D3D12_SHADING_RATE rate)
 
 void bound(api::command_list *commands, api::pipeline_stage stages, api::pipeline pipeline)
 {
-    const auto binding = lookup(commands, pipeline);
+    const bool binds_whole_pipeline = stages == api::pipeline_stage::all || stages == api::pipeline_stage::all_graphics;
+    const auto binding = lookup(commands, pipeline, binds_whole_pipeline);
     apply(commands, binding.rate);
-    const bool whole = stages == api::pipeline_stage::all || stages == api::pipeline_stage::all_graphics;
-    if (binding.alternate.handle && whole)
+    if (binding.alternate.handle && binds_whole_pipeline)
         commands->bind_pipeline(api::pipeline_stage::all, binding.alternate);
+    if (binding.applied.since && binds_whole_pipeline)
+        report_bind(binding.kind, binding.applied);
     if (tracking_state && stages == api::pipeline_stage::all)
         graphics_state(commands)->pipeline = binding.alternate.handle ? binding.alternate : pipeline;
-    if (!whole && stages != api::pipeline_stage::pixel_shader)
+    if (!binds_whole_pipeline && stages != api::pipeline_stage::pixel_shader)
         return;
     uint64_t was_hidden = 0;
     commands->get_private_data(hidden_key, &was_hidden);
@@ -1303,14 +1358,15 @@ void remove(Bucket &slot, api::device *device, uint64_t handle)
     AcquireSRWLockExclusive(&slot.mutex);
     std::erase_if(slot.pipelines, [&](const Pipeline &item) {
         const bool match = item.device == device && (!handle || handle == item.handle);
-        if (match && item.alternate.handle)
+        if (match && (item.alternate.handle || item.recipe))
             removed.push_back(item);
         return match;
     });
     slot.used.store(!slot.pipelines.empty(), std::memory_order_release);
     ReleaseSRWLockExclusive(&slot.mutex);
     for (const auto &item : removed)
-        item.device->destroy_pipeline(item.alternate);
+        if (item.alternate.handle)
+            item.device->destroy_pipeline(item.alternate);
 }
 
 void forget_recipes(api::device *device, uint64_t handle)
@@ -1319,8 +1375,10 @@ void forget_recipes(api::device *device, uint64_t handle)
     AcquireSRWLockExclusive(&recipes_lock);
     std::erase_if(recipes, [&](const std::shared_ptr<Recipe> &recipe) {
         const bool match = recipe->device == device && (!handle || handle == recipe->handle);
-        if (match)
+        if (match) {
+            recipe->usage.forget();
             forgotten.push_back(recipe);
+        }
         return match;
     });
     ReleaseSRWLockExclusive(&recipes_lock);
@@ -1356,7 +1414,7 @@ extern "C" __declspec(dllexport) void RetroSnapshot(const char *phase)
         "hud_mid_frame=%llu hud_present=%llu hud_unprocessed=%llu hud_doubled=%llu",
         phase, unsigned(active_device.load() != nullptr), matched.load(), coarse.load(), fine.load(), restored.load(), discarded.load(),
         dithered.load(), undithered.load(), queue.built, queue.loaded, queue.skipped, queue.failed, effects.load(), waters.load(), distortions.load(),
-        skipped_draws.load(), fire_cell.load(), effect_cell.load(), water_cell.load(), queue.pending, queue.slow,
+        skipped_draws.load(), cell_for(Kind::fire), cell_for(Kind::effect), cell_for(Kind::water), queue.pending, queue.slow,
         hud::name(hud_mode.load()).data(), gui_pipelines.load(), ledger.frames, ledger.mid_frame, ledger.present, ledger.unprocessed,
         ledger.doubled);
     reshade::log::message(reshade::log::level::info, row);
@@ -1375,7 +1433,9 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE host)
     }
     patcher_ready = patcher.load(addon, "retro_dither", log_info);
     ini_cells = {configured_cell("FireCell", default_fire_cell), configured_cell("EffectCell", default_effect_cell),
-                 configured_cell("WaterCell", default_water_cell), configured_floor()};
+                 configured_cell("WaterCell", default_water_cell),
+                 configured_percent("OpacityFloor", default_opacity_floor, dither::floor_limit),
+                 configured_percent("TransparencyGrid", default_transparency_grid, dither::full_grid)};
     const auto settings = mod_settings.start();
     apply_settings(settings, false);
     log_cells(patcher_ready ? "ready=1" : "ready=0");

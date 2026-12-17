@@ -4,8 +4,8 @@ return {
 		ru = "Ретро",
 	},
 	mod_description = {
-		en = "Settings of the retro look. Switches, cells and the opacity floor apply when this menu closes; facet scope and HUD mode apply after a restart.",
-		ru = "Настройки ретро-вида. Переключатели, ячейки и порог непрозрачности применяются при закрытии меню; охват граней и режим интерфейса — после перезапуска игры.",
+		en = "Sliders and switches apply while this menu is open. Restart the game to change facet scope or HUD mode.",
+		ru = "Ползунки и переключатели работают прямо в открытом меню. Для смены охвата граней и режима интерфейса перезапусти игру.",
 	},
 	facets = {
 		en = "Facets",
@@ -70,6 +70,14 @@ return {
 	opacity_floor_description = {
 		en = "Effect cells with less coverage, or less brightness for glowing effects, are left out, so thin haze leaves no sparse grid.",
 		ru = "Ячейки эффектов с меньшим покрытием, а у светящихся — с меньшей яркостью, не рисуются, чтобы тонкая дымка не оставляла редкую сетку.",
+	},
+	transparency_grid = {
+		en = "Transparency grid",
+		ru = "Сетка прозрачности",
+	},
+	transparency_grid_description = {
+		en = "At 0%% the pixel blocks keep their normal transparency. At 50%% the grid is partly transparent. At 100%% the full grid is visible. Palette dither controls screen colours separately.",
+		ru = "При 0%% у пиксельных блоков обычная прозрачность. При 50%% сетка полупрозрачная, при 100%% видна полностью. Палитровый дизеринг отдельно меняет цвета всего экрана.",
 	},
 	palette_dither = {
 		en = "Palette dither",

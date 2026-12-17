@@ -53,4 +53,20 @@ int main()
     assert(queue.idle() && queue.finish().empty());
     queue.settle();
     assert(queue.pending() == 0 && !queue.stalled(300000) && !queue.notice_slow(300000, 2000) && !queue.running_for(300000));
+
+    for (int i = 0; i < 509; ++i)
+        queue.admit(std::to_string(i), "cold", i, 1);
+    assert(!queue.visible_pending());
+    assert(queue.admit("508", "same", 509, 2, true) == Admission::joined);
+    assert(queue.admit("new", "visible", 510, 3, true) == Admission::queued);
+    assert(queue.visible_pending() && queue.pending() == 510);
+    assert(queue.start(4)->key == "new");
+    assert((queue.finish() == std::vector<int>{510}));
+    queue.settle();
+    assert(queue.visible_pending() && queue.start(5)->key == "508");
+    assert(queue.admit("508", "same", 511, 6, true) == Admission::joined);
+    assert((queue.finish() == std::vector<int>{508, 509, 511}));
+    queue.settle();
+    assert(!queue.visible_pending() && queue.pending() == 508);
+    assert(queue.start(7)->key == "0");
 }

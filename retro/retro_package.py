@@ -9,10 +9,10 @@ import retro_assets
 ROOT = Path(__file__).resolve().parent
 MOD = {
     "retro.mod": "823f1ba6601e99cbeb7e5243c4c3215a69f3d920a7517b21db9173f61433af5a",
-    "info.json": "1ad34e467acd94a479ae9efc229775b8721de1a367f67f746ccb184b70396656",
-    "scripts/mods/retro/retro.lua": "78f4fd681c59b36502678bfb5c6f340cc50b168360420813605f5497812d3ec8",
-    "scripts/mods/retro/retro_data.lua": "10b5e1bbfbb48ce6077ff192141956f7a2671f0421b4edbe8082d92cfc11d6ad",
-    "scripts/mods/retro/retro_localization.lua": "018c43e1abb97dc1a2666af38cfaa05195bb50bd6a2619525054a86917c53e14",
+    "info.json": "c16bd62a6e33844188d87ff51f12840a06baa96489f72c5864774803b44f3c19",
+    "scripts/mods/retro/retro.lua": "7e7c309f0d1420ea61d87f1f713e9ef9c0308bb6d3ccb3b11ab4c73f8aecfb10",
+    "scripts/mods/retro/retro_data.lua": "46fbe4cc823988f3e04f17da22e4ca0d220571bc4d74d6b51a8ef4919b85e5e5",
+    "scripts/mods/retro/retro_localization.lua": "4f5b76b55bb7c618a8a8360282d40b4488b6b487ce14058e50430c4516e9bddf",
 }
 LICENSES = {
     "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",

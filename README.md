@@ -1,8 +1,8 @@
 # Darktide Retro
 
-**[v1.1.0-rc11](https://github.com/vlad17451/darktide-retro/releases/tag/v1.1.0-rc11)**
-is a preview. The package and shaders have passed offline checks. In-game
-testing on build 27321032 and online play are still pending.
+This checkout builds **1.1.0-rc12**. It adds a transparency slider and
+updates visible effects while Mod Options is open. In-game testing on
+build 27321032 and online play are still pending.
 
 Darktide Retro adds flat facets, optional nearest-neighbor color textures
 and pixel shading with screen-door transparency for visual effects.
@@ -22,15 +22,16 @@ not include the game, the mod loader or Darktide Mod Framework (DMF).
 
 The game needs Darktide Mod Loader and DMF. In
 `~/.config/decktide/mods.toml`, replace any existing Retro entry with the
-one below or add it once. Leave other mods intact. Pin the tag to select
-this preview. Omitting it selects the latest stable release.
+one below or add it once. Leave other mods intact. The example selects
+the [rc12 preview](https://github.com/vlad17451/darktide-retro/releases/tag/v1.1.0-rc12).
+Omitting the tag selects the latest stable release.
 
 ```toml
 [[mod]]
 folder = "retro"
 github = "vlad17451/darktide-retro"
 asset = "retro.zip"
-tag = "v1.1.0-rc11"
+tag = "v1.1.0-rc12"
 ```
 
 Close Darktide and run `decktide sync`.
@@ -141,24 +142,41 @@ in English or Russian, following the game language.
 - **Opacity floor** (25 %, 0 to 90): leaves out effect cells whose
   coverage, or brightness for glowing effects, is below it, so thin haze
   does not cover the screen with a sparse grid while dense smoke and fire
-  stay.
+  stay. Water and other lit transparent surfaces ignore this threshold.
+- **Transparency grid** (50 %) sets the strength of the screen-door
+  pattern on supported effects. At 0 % the blocks keep their native
+  blending. At 100 % they use the rc11 grid. Values in between mix
+  the two. Cell size and the opacity floor work across the whole range.
+  Surfaces that use straight alpha retain their native blend and VRS.
 - **Palette dither** (on): the full-screen palette pass.
 - **HUD** (`dither`): `dither` dithers the HUD with the scene, `palette`
   snaps UI pixels to the palette without the dither pattern, `clean`
   leaves the HUD as the game draws it, except while a level loads, when it
   is dithered. `palette` needs ReShade's performance mode off.
 
-The retro mod saves the page half a second after the last change. The add-ons check the
-settings file once a second, so the switches, cells and floor apply a
-moment later; new cell sizes and floors rebuild the effect shaders in the
-background first. Facet scope and HUD mode apply after a restart.
+Retro saves edits after 80 ms without a change, every half second during
+a continuous drag, or on the next update after closing the page. The
+particle add-on checks for saved settings every 100 ms while frames are
+flowing. Recently drawn effects get priority. Other effects request the
+latest settings when they next appear. Until a new shader is ready, the
+previous shader and shading rate stay together. If the shader cannot be
+patched, the game uses its original shader with the new hardware shading
+rate. Leave **Palette dither** in either state. Facet scope and HUD mode
+apply after a restart.
+
+In `ReShade.log`, `retro_dither cells` records receipt of a change.
+`retro_dither applied` records the first use of the requested settings
+for each changed effect type. `first_bind_ms` measures the time between
+those events, including any time the effect was absent or disabled.
+It excludes menu input, file polling and display latency.
 
 DMF saves the defaults on the first start with the mod. Until then, and
 without DMF, the add-ons use `FireCell`, `EffectCell`, `WaterCell`,
-`OpacityFloor`, `FacetScope` and `HudMode` from the `[RetroEffects]`
-section of `ReShade.ini`; `HudMode=clean` there processes the scene before
-the game draws its UI. A value saved in Mod Options overrides the same key
-there. Disabling the mod in the load order still turns everything off.
+`OpacityFloor`, `TransparencyGrid`, `FacetScope` and `HudMode` from the
+`[RetroEffects]` section of `ReShade.ini`. Setting `HudMode=clean` there
+processes the scene before the game draws its UI. A value saved in Mod
+Options overrides the same key there. Disabling the mod in the load order
+still turns everything off.
 
 ## Build and verify
 
@@ -175,7 +193,8 @@ The build verifies each tool archive and checks each output DLL against
 the installer digest. Run `python3 -B -m unittest discover -s retro/tests`
 with Bash, a C++20 compiler and PowerShell 7 available. Set
 `RETRO_TEST_ARCHIVES` to the directory with the verified archives for
-the real installer fixtures. The tests do not need the game. The
+the real installer fixtures. Put `dxc` on `PATH` for the shader tests.
+The tests do not need the game. The
 optional shader check in `retro/tests/check_effect.sh` takes `--yes`,
 the ReShade API 21 source tree pinned in `retro/native/material_tools.sh`
 and the path to DXC. It checks both passes at five resolutions.
